@@ -138,8 +138,8 @@ def test_basket_optimize_requires_body(client):
 
 
 def test_basket_optimize_bounds_inputs(client):
-    # >100 items => 422 (DoS guard: each item is a DB round-trip)
-    big = {"items": [{"query": "oil", "quantity": 1} for _ in range(101)]}
+    # >30 items => 422 (DoS guard)
+    big = {"items": [{"query": "oil", "quantity": 1} for _ in range(31)]}
     assert client.post("/basket/optimize", json=big).status_code == 422
     # non-positive / oversized quantity => 422
     assert (
@@ -775,3 +775,57 @@ async def test_basket_optimize_rejects_oversized_stores_and_batches_pids(client)
         None,
     )
     assert sess.calls == 2  # 1 store lookup + 1 batched product_id IN(...) lookup
+
+
+async def test_basket_optimize_batches_query_items():
+    from app.services.basket_service import optimize_basket
+
+    class _CountingSession(FakeSession):
+        def __init__(self, results=None):
+            super().__init__(results)
+            self.calls = 0
+
+        async def execute(self, *args, **kwargs):
+            self.calls += 1
+            return await super().execute(*args, **kwargs)
+
+    store = SimpleNamespace(name="chaldal", display_name="Chaldal", delivery_config={}, active=True)
+    sp_oil = SimpleNamespace(
+        id=11, store_name="chaldal", store_product_name="Fresh Oil 5L",
+        price=900.0, in_stock=True, match_confidence=1.0,
+    )
+    sp_rice = SimpleNamespace(
+        id=12, store_name="chaldal", store_product_name="Miniket Rice 5kg",
+        price=400.0, in_stock=True, match_confidence=1.0,
+    )
+    sp_eggs = SimpleNamespace(
+        id=13, store_name="chaldal", store_product_name="12 Brown Eggs",
+        price=150.0, in_stock=True, match_confidence=1.0,
+    )
+    p_oil = SimpleNamespace(
+        id=1, name="Oil 5L", category="cooking_oil", subcategory="soybean",
+        base_unit_qty=5000.0, store_listings=[sp_oil],
+    )
+    p_rice = SimpleNamespace(
+        id=2, name="Rice 5kg", category="rice", subcategory="miniket",
+        base_unit_qty=5000.0, store_listings=[sp_rice],
+    )
+    p_eggs = SimpleNamespace(
+        id=3, name="12 Eggs", category="eggs", subcategory=None,
+        base_unit_qty=12.0, store_listings=[sp_eggs],
+    )
+    sess = _CountingSession([FakeResult(rows=[store]), FakeResult(rows=[p_oil, p_rice, p_eggs])])
+
+    res = await optimize_basket(
+        sess,
+        [
+            BasketItemIn(query="5L soybean oil", quantity=1),
+            BasketItemIn(query="miniket rice 5kg", quantity=1),
+            BasketItemIn(query="12 eggs", quantity=2),
+        ],
+        None,
+    )
+    assert sess.calls == 2  # 1 store lookup + 1 batched query lookup across all 3 items
+    assert res.single_store is not None
+    assert len(res.single_store.items) == 3
+    assert res.single_store.items_subtotal == 1600.0

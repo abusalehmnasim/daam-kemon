@@ -20,9 +20,8 @@ class BasketItemIn(BaseModel):
 
 
 class BasketOptimizeRequest(BaseModel):
-    # Cap the basket size: each item triggers a DB round-trip, so an unbounded
-    # list is a cheap anonymous DoS on the single free-tier worker.
-    items: list[BasketItemIn] = Field(max_length=100)
+    # Cap the basket size to prevent oversized optimization payloads.
+    items: list[BasketItemIn] = Field(max_length=30)
     stores: Optional[list[Annotated[str, Field(min_length=1, max_length=32)]]] = Field(
         None, max_length=10
     )        # restrict to these stores; default = all active
