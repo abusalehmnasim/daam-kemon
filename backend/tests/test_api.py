@@ -558,6 +558,52 @@ def test_click_bounds_and_skips_prefetch_db_write(client):
     assert len(added) == 1
 
 
+def test_click_skips_subresource_image_forgery_and_sanitizes_metadata(client):
+    added = []
+
+    class _TrackingSession(FakeSession):
+        def add(self, obj):
+            added.append(obj)
+
+    sp = SimpleNamespace(id=1, store_name="chaldal", store_product_url="https://chaldal.com/p/1")
+    store = SimpleNamespace(name="chaldal", base_url="https://chaldal.com", affiliate_config={})
+
+    # Embedded <img src="/click/1"> sends Sec-Fetch-Dest: image / Sec-Fetch-Mode: no-cors -> skip DB write.
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    img_res = client.get(
+        "/click/1",
+        headers={"Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors"},
+        follow_redirects=False,
+    )
+    assert img_res.status_code == 302
+    assert len(added) == 0
+
+    # Unsafe referrer/session_id are sanitized to None; valid Referer header is preserved.
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    bad_meta = client.get(
+        "/click/1",
+        params={"session_id": "bad session!\n", "referrer": "javascript:alert(1)"},
+        headers={"Referer": "https://daam-kemon.vercel.app/search?q=oil"},
+        follow_redirects=False,
+    )
+    assert bad_meta.status_code == 302
+    assert len(added) == 1
+    assert added[0].session_id is None
+    assert added[0].referrer is None
+
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    ok_meta = client.get(
+        "/click/1",
+        params={"session_id": "sess_abc-123"},
+        headers={"Referer": "https://daam-kemon.vercel.app/search?q=oil"},
+        follow_redirects=False,
+    )
+    assert ok_meta.status_code == 302
+    assert len(added) == 2
+    assert added[1].session_id == "sess_abc-123"
+    assert added[1].referrer == "https://daam-kemon.vercel.app/search?q=oil"
+
+
 @pytest.mark.parametrize("env_val", ["production", "staging", "prod", ""])
 def test_admin_fails_closed_for_non_dev_environments(client, monkeypatch, env_val):
     monkeypatch.setenv("ENVIRONMENT", env_val)
