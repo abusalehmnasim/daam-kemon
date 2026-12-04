@@ -76,9 +76,10 @@ class FakeSession:
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     # Default: every route gets an empty fake session, so nothing ever touches
-    # a real engine. Individual tests replace this with seeded results.
+    # a real engine. Clear REDIS_URL so local .env never hits a real socket.
+    monkeypatch.setenv("REDIS_URL", "")
     reset_rate_limits()
     app.dependency_overrides[get_session] = lambda: FakeSession()
     test_client = TestClient(app)
@@ -555,6 +556,21 @@ def test_admin_fails_closed_for_non_dev_environments(client, monkeypatch, env_va
     monkeypatch.setenv("ENVIRONMENT", env_val)
     monkeypatch.delenv("ADMIN_API_KEY", raising=False)
     assert client.get("/admin/scrape_runs").status_code == 503
+
+
+def test_admin_fails_closed_when_environment_unset(client, monkeypatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("ADMIN_API_KEY", raising=False)
+    assert client.get("/admin/scrape_runs").status_code == 503
+
+
+def test_healthz_db_is_rate_limited(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    for _ in range(12):
+        assert client.get("/healthz/db").status_code == 200
+    blocked = client.get("/healthz/db")
+    assert blocked.status_code == 429
+    assert blocked.headers["retry-after"] == "60"
 
 
 def test_admin_redacts_dsn_in_scrape_run_error(client, monkeypatch):

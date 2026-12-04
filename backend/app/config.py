@@ -29,8 +29,9 @@ class Settings:
 
     @property
     def environment(self) -> str:
-        # Read live so tests / deploys can set it via the environment.
-        return os.getenv("ENVIRONMENT", "development")
+        # Empty when unset so missing ENVIRONMENT fails closed (is_dev == False).
+        # Local dev sets ENVIRONMENT=development in backend/.env or docker-compose.yml.
+        return os.getenv("ENVIRONMENT", "")
 
     @property
     def is_dev(self) -> bool:

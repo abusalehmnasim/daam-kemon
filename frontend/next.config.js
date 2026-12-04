@@ -49,7 +49,6 @@ const nextConfig = {
       { source: "/api/stores", destination: `${apiBase}/stores` },
       { source: "/api/basket/optimize", destination: `${apiBase}/basket/optimize` },
       { source: "/api/click/:id", destination: `${apiBase}/click/:id` },
-      { source: "/api/healthz/db", destination: `${apiBase}/healthz/db` },
       { source: "/api/healthz", destination: `${apiBase}/healthz` },
     ];
   },

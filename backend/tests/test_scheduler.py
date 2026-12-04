@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 import scrapers.scheduler as scheduler_mod
 from app.database import get_session
 from app.main import _startup, app
+from app.rate_limit import reset_rate_limits
 from scrapers.scheduler import _stores_safe_to_prune
 
 
@@ -35,7 +36,11 @@ async def test_startup_disables_scheduler_by_default(monkeypatch):
     assert called == 0
 
 
-def test_healthz_db_returns_503_with_paused_hint_on_db_error():
+def test_healthz_db_returns_503_with_paused_hint_on_db_error(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("REDIS_URL", "")
+    reset_rate_limits()
+
     class _BrokenSession:
         async def execute(self, *args, **kwargs):
             raise RuntimeError("(ENOTFOUND) tenant/user postgres.abc not found")
@@ -44,6 +49,7 @@ def test_healthz_db_returns_503_with_paused_hint_on_db_error():
     try:
         res = TestClient(app).get("/healthz/db")
     finally:
+        reset_rate_limits()
         app.dependency_overrides.clear()
 
     assert res.status_code == 503
@@ -51,3 +57,28 @@ def test_healthz_db_returns_503_with_paused_hint_on_db_error():
     assert body["status"] == "error"
     assert body["database"] == "unreachable"
     assert "PROJECT IS PAUSED" in body["hint"]
+
+
+def test_healthz_db_redacts_details_in_production_unless_admin_key(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("ADMIN_API_KEY", "s3cret")
+    monkeypatch.setenv("REDIS_URL", "")
+    reset_rate_limits()
+
+    class _BrokenSession:
+        async def execute(self, *args, **kwargs):
+            raise RuntimeError("(ENOTFOUND) tenant/user postgres.abc not found")
+
+    app.dependency_overrides[get_session] = lambda: _BrokenSession()
+    try:
+        client = TestClient(app)
+        public_res = client.get("/healthz/db")
+        assert public_res.status_code == 503
+        assert public_res.json() == {"status": "error", "database": "unreachable"}
+
+        admin_res = client.get("/healthz/db", headers={"X-Admin-Key": "s3cret"})
+        assert admin_res.status_code == 503
+        assert "PROJECT IS PAUSED" in admin_res.json()["hint"]
+    finally:
+        reset_rate_limits()
+        app.dependency_overrides.clear()

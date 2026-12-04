@@ -16,7 +16,7 @@ WINDOW_SECONDS = 60.0
 # upgrade to Redis sorted-set/token-bucket if API scales beyond one worker.
 MAX_BUCKETS = 4096
 
-_BYPASS_PATHS = frozenset({"/", "/healthz", "/healthz/db"})
+_BYPASS_PATHS = frozenset({"/", "/healthz"})
 _buckets: dict[tuple[str, str], deque[float]] = {}
 
 
@@ -36,6 +36,8 @@ def _client_ip(request: Request) -> str:
 
 
 def _bucket_policy(path: str) -> tuple[str, int]:
+    if path == "/healthz/db":
+        return ("healthz_db", 12)
     if path.startswith("/basket/optimize"):
         return ("basket", 30)
     if path.startswith("/click"):
