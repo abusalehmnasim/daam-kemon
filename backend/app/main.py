@@ -17,7 +17,7 @@ from .api import admin, basket, categories, click, products, search, stores
 from .config import settings
 from .database import dispose, get_session
 from .db_diagnostics import fatal_db_hint, log_db_error
-from .rate_limit import RateLimitMiddleware
+from .rate_limit import RateLimitMiddleware, close_rate_limit_redis
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -114,4 +114,5 @@ async def _startup() -> None:
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
+    await close_rate_limit_redis()
     await dispose()

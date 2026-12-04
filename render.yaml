@@ -28,5 +28,9 @@ services:
         value: "false"
       - key: CORS_ORIGINS
         value: https://daam-kemon.vercel.app
+      - key: TRUSTED_PROXY_HOPS
+        value: "2"
+      - key: PROXY_SHARED_SECRET
+        sync: false # optional shared secret matching Vercel PROXY_SHARED_SECRET
       - key: ADMIN_API_KEY
         sync: false # set in the dashboard to a strong secret

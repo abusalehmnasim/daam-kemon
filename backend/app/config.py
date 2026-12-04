@@ -42,6 +42,22 @@ class Settings:
         return os.getenv("RATE_LIMIT_ENABLED", "true").strip().lower() == "true"
 
     @property
+    def redis_url(self) -> str:
+        return os.getenv("REDIS_URL", "").strip()
+
+    @property
+    def trusted_proxy_hops(self) -> int:
+        raw = os.getenv("TRUSTED_PROXY_HOPS", "1").strip()
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            return 1
+
+    @property
+    def proxy_shared_secret(self) -> str:
+        return os.getenv("PROXY_SHARED_SECRET", "").strip()
+
+    @property
     def cors_origins(self) -> list[str]:
         # strip each origin — "a.com, b.com" (space after comma) would otherwise
         # yield " b.com", which never matches an Origin header and silently breaks

@@ -631,6 +631,115 @@ def test_rate_limit_middleware_uses_rightmost_xff(client, monkeypatch):
     assert other_ip.status_code == 200
 
 
+def test_rate_limit_trusted_proxy_hops_and_shared_secret(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    response = BasketOptimizeResponse(
+        single_store=None, split=[], split_savings=0.0, all_single_store=[], unresolved_items=[],
+    )
+
+    async def fake_opt(session, items, stores):
+        return response
+
+    monkeypatch.setattr("app.api.basket.optimize_basket", fake_opt)
+
+    # With 2 trusted hops (e.g. Cloudflare + Render), parts[-2] is used,
+    # ignoring spoofed leftmost IPs while isolating users behind the same edge IP.
+    for i in range(30):
+        res = client.post(
+            "/basket/optimize",
+            json={"items": []},
+            headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.5, 198.51.100.1"},
+        )
+        assert res.status_code == 200
+
+    blocked = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={"X-Forwarded-For": "10.0.0.99, 203.0.113.5, 198.51.100.99"},
+    )
+    assert blocked.status_code == 429
+
+    # Different real client IP behind same edge IP gets its own quota.
+    other_client = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={"X-Forwarded-For": "10.0.0.1, 203.0.113.6, 198.51.100.1"},
+    )
+    assert other_client.status_code == 200
+
+    # Shared-secret proxy headers override XFF only when the secret matches.
+    monkeypatch.setenv("PROXY_SHARED_SECRET", "proxy-secret-val")
+    spoofed = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={
+            "X-Forwarded-For": "203.0.113.5, 198.51.100.1",
+            "X-DK-Client-IP": "192.0.2.55",
+            "X-DK-Proxy-Secret": "wrong",
+        },
+    )
+    assert spoofed.status_code == 429  # fell back to 203.0.113.5 which is exhausted
+
+    authed_proxy = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={
+            "X-Forwarded-For": "203.0.113.5, 198.51.100.1",
+            "X-DK-Client-IP": "192.0.2.55",
+            "X-DK-Proxy-Secret": "proxy-secret-val",
+        },
+    )
+    assert authed_proxy.status_code == 200
+
+
+def test_rate_limit_redis_backend_and_fallback(client, monkeypatch):
+    import app.rate_limit as rl
+
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    monkeypatch.setenv("REDIS_URL", "redis://fake-redis:6379/0")
+    counts: dict[str, int] = {}
+
+    class _FakePipe:
+        def __init__(self, fail: bool = False):
+            self._key = ""
+            self._fail = fail
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def incr(self, key):
+            self._key = key
+
+        def expire(self, key, ttl):
+            pass
+
+        async def execute(self):
+            if self._fail:
+                raise ConnectionError("redis down")
+            counts[self._key] = counts.get(self._key, 0) + 1
+            return [counts[self._key], True]
+
+    class _FakeRedis:
+        def __init__(self, fail: bool = False):
+            self._fail = fail
+
+        def pipeline(self, transaction=True):
+            return _FakePipe(fail=self._fail)
+
+    monkeypatch.setattr(rl, "_get_redis_client", lambda url: _FakeRedis(fail=False))
+    for _ in range(12):
+        assert client.get("/healthz/db").status_code == 200
+    assert client.get("/healthz/db").status_code == 429
+
+    # When Redis errors, fall back cleanly to the in-memory limiter (not 500).
+    monkeypatch.setattr(rl, "_get_redis_client", lambda url: _FakeRedis(fail=True))
+    assert client.get("/healthz/db").status_code == 200
+
+
 async def test_basket_optimize_rejects_oversized_stores_and_batches_pids(client):
     assert (
         client.post(
