@@ -29,8 +29,9 @@ class Settings:
 
     @property
     def environment(self) -> str:
-        # Read live so tests / deploys can set it via the environment.
-        return os.getenv("ENVIRONMENT", "development")
+        # Empty when unset so missing ENVIRONMENT fails closed (is_dev == False).
+        # Local dev sets ENVIRONMENT=development in backend/.env or docker-compose.yml.
+        return os.getenv("ENVIRONMENT", "")
 
     @property
     def is_dev(self) -> bool:
@@ -39,6 +40,22 @@ class Settings:
     @property
     def rate_limit_enabled(self) -> bool:
         return os.getenv("RATE_LIMIT_ENABLED", "true").strip().lower() == "true"
+
+    @property
+    def redis_url(self) -> str:
+        return os.getenv("REDIS_URL", "").strip()
+
+    @property
+    def trusted_proxy_hops(self) -> int:
+        raw = os.getenv("TRUSTED_PROXY_HOPS", "1").strip()
+        try:
+            return max(1, int(raw))
+        except ValueError:
+            return 1
+
+    @property
+    def proxy_shared_secret(self) -> str:
+        return os.getenv("PROXY_SHARED_SECRET", "").strip()
 
     @property
     def cors_origins(self) -> list[str]:

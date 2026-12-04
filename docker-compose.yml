@@ -36,9 +36,11 @@ services:
       - "8000:8000"
 
   scheduler:
-    # Reuse the api image — same code, different command. Saves a duplicate
-    # build of Chromium + Python deps.
-    image: daamkemon-api:latest
+    # Build the scraper target (includes Chromium) while keeping the api image slim.
+    build:
+      context: ./backend
+      target: scraper
+    image: daamkemon-scheduler:latest
     depends_on:
       db:
         condition: service_healthy

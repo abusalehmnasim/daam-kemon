@@ -119,6 +119,7 @@ export interface StorePlanOut {
 
 export interface BasketOptimizeResponse {
   single_store: StorePlanOut | null;
+  single_store_incomplete?: boolean;
   split: StorePlanOut[];
   split_savings: number;
   all_single_store: StorePlanOut[];

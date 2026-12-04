@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from urllib.parse import quote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -15,6 +16,10 @@ from ..models import OutboundClick, Store, StoreProduct
 router = APIRouter(prefix="/click", tags=["click"])
 
 _PREFETCH_MARKERS = ("prefetch", "preview", "prerender")
+_SUBRESOURCE_DESTS = frozenset(
+    {"image", "script", "style", "font", "audio", "video", "embed", "object"}
+)
+_SAFE_SESSION_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 
 def _effective_port(parsed) -> int | None:
@@ -59,6 +64,39 @@ def _is_prefetch(request: Request) -> bool:
     return False
 
 
+def _is_subresource_request(request: Request) -> bool:
+    sec_dest = request.headers.get("sec-fetch-dest", "").strip().lower()
+    if sec_dest in _SUBRESOURCE_DESTS:
+        return True
+    sec_mode = request.headers.get("sec-fetch-mode", "").strip().lower()
+    return sec_mode == "no-cors"
+
+
+def _sanitize_session_id(val: str | None) -> str | None:
+    if not val or not _SAFE_SESSION_RE.match(val):
+        return None
+    return val
+
+
+def _sanitize_referrer(query_ref: str | None, header_ref: str | None) -> str | None:
+    raw = (query_ref or header_ref or "").strip()
+    if not raw or len(raw) > 512 or any(ord(c) < 32 for c in raw):
+        return None
+    if raw.startswith("/"):
+        return None if raw.startswith(("//", "/\\")) else raw
+    if "\\" in raw:
+        return None
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    return raw
+
+
 @router.get("/{store_product_id}")
 async def track_click(
     request: Request,
@@ -72,12 +110,12 @@ async def track_click(
     if sp is None:
         raise HTTPException(status_code=404, detail="Listing not found")
 
-    if not _is_prefetch(request):
+    if not _is_prefetch(request) and not _is_subresource_request(request):
         session.add(OutboundClick(
             store_product_id=sp.id,
             store_name=sp.store_name,
-            session_id=session_id,
-            referrer=referrer,
+            session_id=_sanitize_session_id(session_id),
+            referrer=_sanitize_referrer(referrer, request.headers.get("referer")),
         ))
         await session.commit()
 

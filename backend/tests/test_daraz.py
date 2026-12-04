@@ -64,6 +64,9 @@ def test_daraz_relevance_filter_drops_marketplace_noise():
     hair_oil = {"itemId": 10, "name": "Hair Oil 200ml", "price": "150"}
     assert scraper._parse_item(hair_oil, "cooking_oil") is None  # 'hair' denied
 
+    dispenser = {"itemId": 12, "name": "Oil Dispenser Bottle 500ml", "price": "120"}
+    assert scraper._parse_item(dispenser, "cooking_oil") is None  # 'dispenser' denied
+
     # A real volume-based cooking oil still passes.
     real_oil = {"itemId": 11, "name": "Rupchanda Soybean Oil 5 Litre", "price": "905"}
     assert scraper._parse_item(real_oil, "cooking_oil") is not None

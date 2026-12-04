@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.basket_optimizer import BasketItem, Offering, optimize
 from ..core.normalizer import normalize
+from ..core.price_guard import filter_marketplace_outliers
 from ..models import Product, Store
 from ..schemas.basket import (
     BasketItemIn,
@@ -16,23 +17,67 @@ from ..schemas.basket import (
 )
 
 
-async def _resolve_query_to_products(session: AsyncSession, query: str) -> list[Product]:
-    """A query-style basket item resolves to all products in the relevant
-    category/subcategory at roughly the requested size. The optimizer will
-    pick the cheapest qualifying offering per store."""
-    np = normalize(query)
-    if not np.category:
-        return []
-    stmt = select(Product).where(Product.category == np.category)
-    if np.subcategory:
-        stmt = stmt.where(Product.subcategory == np.subcategory)
-    if np.base_unit_qty is not None:
-        # ±5% size window for "5L oil" style queries
-        low = np.base_unit_qty * 0.95
-        high = np.base_unit_qty * 1.05
-        stmt = stmt.where(Product.base_unit_qty.between(low, high))
-    res = await session.execute(stmt.limit(100))
-    return list(res.scalars().unique().all())
+async def _batch_resolve_queries(
+    session: AsyncSession, raw_queries: list[str]
+) -> dict[str, list[Product]]:
+    """Batch-resolve query-style basket items in a single DB query.
+
+    Deduplicates normalized specs across all items so a basket with N query
+    items costs 1 DB round-trip rather than N sequential queries.
+    """
+    unique_queries = list(dict.fromkeys(q for q in raw_queries if q))
+    if not unique_queries:
+        return {}
+
+    SpecKey = tuple[str, str | None, float | None]
+    query_to_spec: dict[str, SpecKey | None] = {}
+    unique_specs: list[SpecKey] = []
+    seen_specs: set[SpecKey] = set()
+
+    for q in unique_queries:
+        np = normalize(q)
+        if not np.category:
+            query_to_spec[q] = None
+            continue
+        qty = round(float(np.base_unit_qty), 4) if np.base_unit_qty is not None else None
+        spec: SpecKey = (np.category, np.subcategory, qty)
+        query_to_spec[q] = spec
+        if spec not in seen_specs:
+            seen_specs.add(spec)
+            unique_specs.append(spec)
+
+    if not unique_specs:
+        return {q: [] for q in unique_queries}
+
+    clauses = []
+    for cat, sub, qty in unique_specs:
+        conds = [Product.category == cat]
+        if sub:
+            conds.append(Product.subcategory == sub)
+        if qty is not None:
+            conds.append(Product.base_unit_qty.between(qty * 0.95, qty * 1.05))
+        clauses.append(and_(*conds))
+
+    stmt = select(Product).where(or_(*clauses)).limit(min(500, 100 * len(unique_specs)))
+    res = await session.execute(stmt)
+    all_products = list(res.scalars().unique().all())
+
+    by_spec: dict[SpecKey, list[Product]] = {spec: [] for spec in unique_specs}
+    for prod in all_products:
+        prod_qty = float(prod.base_unit_qty) if getattr(prod, "base_unit_qty", None) is not None else None
+        for spec in unique_specs:
+            cat, sub, qty = spec
+            if len(by_spec[spec]) >= 100:
+                continue
+            if prod.category != cat:
+                continue
+            if sub and prod.subcategory != sub:
+                continue
+            if qty is not None and (prod_qty is None or not (qty * 0.95 <= prod_qty <= qty * 1.05)):
+                continue
+            by_spec[spec].append(prod)
+
+    return {q: (by_spec[spec] if spec is not None else []) for q, spec in query_to_spec.items()}
 
 
 async def _stores_info(session: AsyncSession, store_filter: list[str] | None) -> tuple[list[str], dict[str, str], dict[str, dict]]:
@@ -66,6 +111,9 @@ async def optimize_basket(
         for prod in pid_res.scalars().unique().all():
             pid_map[prod.id] = prod
 
+    requested_queries = [it.query for it in items_in if it.product_id is None and it.query]
+    query_map = await _batch_resolve_queries(session, requested_queries)
+
     for idx, item in enumerate(items_in):
         # Resolve item -> a set of canonical Products to consider
         products: list[Product] = []
@@ -84,7 +132,7 @@ async def optimize_basket(
             # split savings by silently dropping one unit.
             key = f"pid:{idx}:{p.id}"
         elif item.query:
-            products = await _resolve_query_to_products(session, item.query)
+            products = query_map.get(item.query, [])
             if not products:
                 unresolved.append(item.query)
                 continue
@@ -108,6 +156,12 @@ async def optimize_basket(
                     in_stock=sp.in_stock,
                     confidence=float(sp.match_confidence) if sp.match_confidence else 1.0,
                 ))
+        offerings = filter_marketplace_outliers(
+            offerings,
+            get_store=lambda o: o.store,
+            get_price=lambda o: o.unit_price,
+            get_in_stock=lambda o: o.in_stock,
+        )
         if not offerings:
             unresolved.append(label)
             continue
@@ -151,6 +205,7 @@ async def optimize_basket(
 
     return BasketOptimizeResponse(
         single_store=to_plan_out(result.single_store) if result.single_store else None,
+        single_store_incomplete=bool(result.single_store and result.single_store.missing_items),
         split=[to_plan_out(p) for p in result.split],
         split_savings=round(result.split_savings, 2),
         all_single_store=[to_plan_out(p) for p in result.all_single_store],

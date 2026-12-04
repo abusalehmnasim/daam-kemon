@@ -76,9 +76,10 @@ class FakeSession:
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     # Default: every route gets an empty fake session, so nothing ever touches
-    # a real engine. Individual tests replace this with seeded results.
+    # a real engine. Clear REDIS_URL so local .env never hits a real socket.
+    monkeypatch.setenv("REDIS_URL", "")
     reset_rate_limits()
     app.dependency_overrides[get_session] = lambda: FakeSession()
     test_client = TestClient(app)
@@ -137,8 +138,8 @@ def test_basket_optimize_requires_body(client):
 
 
 def test_basket_optimize_bounds_inputs(client):
-    # >100 items => 422 (DoS guard: each item is a DB round-trip)
-    big = {"items": [{"query": "oil", "quantity": 1} for _ in range(101)]}
+    # >30 items => 422 (DoS guard)
+    big = {"items": [{"query": "oil", "quantity": 1} for _ in range(31)]}
     assert client.post("/basket/optimize", json=big).status_code == 422
     # non-positive / oversized quantity => 422
     assert (
@@ -148,6 +149,13 @@ def test_basket_optimize_bounds_inputs(client):
     assert (
         client.post(
             "/basket/optimize", json={"items": [{"query": "oil", "quantity": 99999}]}
+        ).status_code
+        == 422
+    )
+    # fractional quantity => 422 (must be integer count)
+    assert (
+        client.post(
+            "/basket/optimize", json={"items": [{"query": "oil", "quantity": 0.5}]}
         ).status_code
         == 422
     )
@@ -550,11 +558,72 @@ def test_click_bounds_and_skips_prefetch_db_write(client):
     assert len(added) == 1
 
 
+def test_click_skips_subresource_image_forgery_and_sanitizes_metadata(client):
+    added = []
+
+    class _TrackingSession(FakeSession):
+        def add(self, obj):
+            added.append(obj)
+
+    sp = SimpleNamespace(id=1, store_name="chaldal", store_product_url="https://chaldal.com/p/1")
+    store = SimpleNamespace(name="chaldal", base_url="https://chaldal.com", affiliate_config={})
+
+    # Embedded <img src="/click/1"> sends Sec-Fetch-Dest: image / Sec-Fetch-Mode: no-cors -> skip DB write.
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    img_res = client.get(
+        "/click/1",
+        headers={"Sec-Fetch-Dest": "image", "Sec-Fetch-Mode": "no-cors"},
+        follow_redirects=False,
+    )
+    assert img_res.status_code == 302
+    assert len(added) == 0
+
+    # Unsafe referrer/session_id are sanitized to None; valid Referer header is preserved.
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    bad_meta = client.get(
+        "/click/1",
+        params={"session_id": "bad session!\n", "referrer": "javascript:alert(1)"},
+        headers={"Referer": "https://daam-kemon.vercel.app/search?q=oil"},
+        follow_redirects=False,
+    )
+    assert bad_meta.status_code == 302
+    assert len(added) == 1
+    assert added[0].session_id is None
+    assert added[0].referrer is None
+
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    ok_meta = client.get(
+        "/click/1",
+        params={"session_id": "sess_abc-123"},
+        headers={"Referer": "https://daam-kemon.vercel.app/search?q=oil"},
+        follow_redirects=False,
+    )
+    assert ok_meta.status_code == 302
+    assert len(added) == 2
+    assert added[1].session_id == "sess_abc-123"
+    assert added[1].referrer == "https://daam-kemon.vercel.app/search?q=oil"
+
+
 @pytest.mark.parametrize("env_val", ["production", "staging", "prod", ""])
 def test_admin_fails_closed_for_non_dev_environments(client, monkeypatch, env_val):
     monkeypatch.setenv("ENVIRONMENT", env_val)
     monkeypatch.delenv("ADMIN_API_KEY", raising=False)
     assert client.get("/admin/scrape_runs").status_code == 503
+
+
+def test_admin_fails_closed_when_environment_unset(client, monkeypatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("ADMIN_API_KEY", raising=False)
+    assert client.get("/admin/scrape_runs").status_code == 503
+
+
+def test_healthz_db_is_rate_limited(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    for _ in range(12):
+        assert client.get("/healthz/db").status_code == 200
+    blocked = client.get("/healthz/db")
+    assert blocked.status_code == 429
+    assert blocked.headers["retry-after"] == "60"
 
 
 def test_admin_redacts_dsn_in_scrape_run_error(client, monkeypatch):
@@ -615,6 +684,115 @@ def test_rate_limit_middleware_uses_rightmost_xff(client, monkeypatch):
     assert other_ip.status_code == 200
 
 
+def test_rate_limit_trusted_proxy_hops_and_shared_secret(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    monkeypatch.setenv("TRUSTED_PROXY_HOPS", "2")
+    response = BasketOptimizeResponse(
+        single_store=None, split=[], split_savings=0.0, all_single_store=[], unresolved_items=[],
+    )
+
+    async def fake_opt(session, items, stores):
+        return response
+
+    monkeypatch.setattr("app.api.basket.optimize_basket", fake_opt)
+
+    # With 2 trusted hops (e.g. Cloudflare + Render), parts[-2] is used,
+    # ignoring spoofed leftmost IPs while isolating users behind the same edge IP.
+    for i in range(30):
+        res = client.post(
+            "/basket/optimize",
+            json={"items": []},
+            headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.5, 198.51.100.1"},
+        )
+        assert res.status_code == 200
+
+    blocked = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={"X-Forwarded-For": "10.0.0.99, 203.0.113.5, 198.51.100.99"},
+    )
+    assert blocked.status_code == 429
+
+    # Different real client IP behind same edge IP gets its own quota.
+    other_client = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={"X-Forwarded-For": "10.0.0.1, 203.0.113.6, 198.51.100.1"},
+    )
+    assert other_client.status_code == 200
+
+    # Shared-secret proxy headers override XFF only when the secret matches.
+    monkeypatch.setenv("PROXY_SHARED_SECRET", "proxy-secret-val")
+    spoofed = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={
+            "X-Forwarded-For": "203.0.113.5, 198.51.100.1",
+            "X-DK-Client-IP": "192.0.2.55",
+            "X-DK-Proxy-Secret": "wrong",
+        },
+    )
+    assert spoofed.status_code == 429  # fell back to 203.0.113.5 which is exhausted
+
+    authed_proxy = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={
+            "X-Forwarded-For": "203.0.113.5, 198.51.100.1",
+            "X-DK-Client-IP": "192.0.2.55",
+            "X-DK-Proxy-Secret": "proxy-secret-val",
+        },
+    )
+    assert authed_proxy.status_code == 200
+
+
+def test_rate_limit_redis_backend_and_fallback(client, monkeypatch):
+    import app.rate_limit as rl
+
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    monkeypatch.setenv("REDIS_URL", "redis://fake-redis:6379/0")
+    counts: dict[str, int] = {}
+
+    class _FakePipe:
+        def __init__(self, fail: bool = False):
+            self._key = ""
+            self._fail = fail
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        def incr(self, key):
+            self._key = key
+
+        def expire(self, key, ttl):
+            pass
+
+        async def execute(self):
+            if self._fail:
+                raise ConnectionError("redis down")
+            counts[self._key] = counts.get(self._key, 0) + 1
+            return [counts[self._key], True]
+
+    class _FakeRedis:
+        def __init__(self, fail: bool = False):
+            self._fail = fail
+
+        def pipeline(self, transaction=True):
+            return _FakePipe(fail=self._fail)
+
+    monkeypatch.setattr(rl, "_get_redis_client", lambda url: _FakeRedis(fail=False))
+    for _ in range(12):
+        assert client.get("/healthz/db").status_code == 200
+    assert client.get("/healthz/db").status_code == 429
+
+    # When Redis errors, fall back cleanly to the in-memory limiter (not 500).
+    monkeypatch.setattr(rl, "_get_redis_client", lambda url: _FakeRedis(fail=True))
+    assert client.get("/healthz/db").status_code == 200
+
+
 async def test_basket_optimize_rejects_oversized_stores_and_batches_pids(client):
     assert (
         client.post(
@@ -650,3 +828,57 @@ async def test_basket_optimize_rejects_oversized_stores_and_batches_pids(client)
         None,
     )
     assert sess.calls == 2  # 1 store lookup + 1 batched product_id IN(...) lookup
+
+
+async def test_basket_optimize_batches_query_items():
+    from app.services.basket_service import optimize_basket
+
+    class _CountingSession(FakeSession):
+        def __init__(self, results=None):
+            super().__init__(results)
+            self.calls = 0
+
+        async def execute(self, *args, **kwargs):
+            self.calls += 1
+            return await super().execute(*args, **kwargs)
+
+    store = SimpleNamespace(name="chaldal", display_name="Chaldal", delivery_config={}, active=True)
+    sp_oil = SimpleNamespace(
+        id=11, store_name="chaldal", store_product_name="Fresh Oil 5L",
+        price=900.0, in_stock=True, match_confidence=1.0,
+    )
+    sp_rice = SimpleNamespace(
+        id=12, store_name="chaldal", store_product_name="Miniket Rice 5kg",
+        price=400.0, in_stock=True, match_confidence=1.0,
+    )
+    sp_eggs = SimpleNamespace(
+        id=13, store_name="chaldal", store_product_name="12 Brown Eggs",
+        price=150.0, in_stock=True, match_confidence=1.0,
+    )
+    p_oil = SimpleNamespace(
+        id=1, name="Oil 5L", category="cooking_oil", subcategory="soybean",
+        base_unit_qty=5000.0, store_listings=[sp_oil],
+    )
+    p_rice = SimpleNamespace(
+        id=2, name="Rice 5kg", category="rice", subcategory="miniket",
+        base_unit_qty=5000.0, store_listings=[sp_rice],
+    )
+    p_eggs = SimpleNamespace(
+        id=3, name="12 Eggs", category="eggs", subcategory=None,
+        base_unit_qty=12.0, store_listings=[sp_eggs],
+    )
+    sess = _CountingSession([FakeResult(rows=[store]), FakeResult(rows=[p_oil, p_rice, p_eggs])])
+
+    res = await optimize_basket(
+        sess,
+        [
+            BasketItemIn(query="5L soybean oil", quantity=1),
+            BasketItemIn(query="miniket rice 5kg", quantity=1),
+            BasketItemIn(query="12 eggs", quantity=2),
+        ],
+        None,
+    )
+    assert sess.calls == 2  # 1 store lookup + 1 batched query lookup across all 3 items
+    assert res.single_store is not None
+    assert len(res.single_store.items) == 3
+    assert res.single_store.items_subtotal == 1600.0

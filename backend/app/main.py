@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import secrets
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -16,7 +17,7 @@ from .api import admin, basket, categories, click, products, search, stores
 from .config import settings
 from .database import dispose, get_session
 from .db_diagnostics import fatal_db_hint, log_db_error
-from .rate_limit import RateLimitMiddleware
+from .rate_limit import RateLimitMiddleware, close_rate_limit_redis
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -47,7 +48,7 @@ app.add_middleware(
     allow_origins=settings().cors_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Admin-Key"],
+    allow_headers=["Content-Type"],
 )
 app.add_middleware(_SecurityHeadersMiddleware)
 
@@ -71,7 +72,10 @@ async def healthz() -> dict[str, str]:
 
 
 @app.get("/healthz/db", tags=["meta"])
-async def healthz_db(session: AsyncSession = Depends(get_session)):
+async def healthz_db(
+    session: AsyncSession = Depends(get_session),
+    x_admin_key: str | None = Header(default=None),
+):
     """Lightweight database connectivity check that keeps the pool and DB active."""
     try:
         await session.execute(text("SELECT 1"))
@@ -79,14 +83,19 @@ async def healthz_db(session: AsyncSession = Depends(get_session)):
     except Exception as exc:  # noqa: BLE001
         diag = log_db_error(logger, "GET /healthz/db failed", exc)
         hint = fatal_db_hint(exc)
-        return JSONResponse(
-            status_code=503,
-            content={
-                "status": "error",
-                "database": "unreachable",
-                **({"hint": hint} if hint else {"detail": diag}),
-            },
+        cfg = settings()
+        can_see_details = cfg.is_dev or bool(
+            cfg.admin_api_key
+            and x_admin_key
+            and secrets.compare_digest(x_admin_key, cfg.admin_api_key)
         )
+        content: dict[str, str] = {"status": "error", "database": "unreachable"}
+        if can_see_details:
+            if hint:
+                content["hint"] = hint
+            else:
+                content["detail"] = diag
+        return JSONResponse(status_code=503, content=content)
 
 
 @app.on_event("startup")
@@ -105,4 +114,5 @@ async def _startup() -> None:
 
 @app.on_event("shutdown")
 async def _shutdown() -> None:
+    await close_rate_limit_redis()
     await dispose()

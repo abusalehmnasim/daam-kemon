@@ -82,6 +82,13 @@ CREATE TABLE IF NOT EXISTS stores (
 );
 
 -- Baskets (anonymous-friendly: user_id nullable, session_id supported).
+-- SECURITY NOTE (L-01 — Read Before Wiring Saved Baskets):
+--   1. The FastAPI backend connects as the Postgres table owner, which BYPASSES
+--      Row Level Security (RLS). Never rely on RLS for application authorization.
+--   2. Before exposing any saved/shared basket CRUD route, migrate lookup IDs
+--      (or share tokens) to UUIDv4 (never expose sequential BIGSERIAL `id`) and
+--      enforce `WHERE user_id = :verified_jwt_sub` (or matching session token)
+--      on every read/update/delete.
 CREATE TABLE IF NOT EXISTS baskets (
     id           BIGSERIAL PRIMARY KEY,
     user_id      TEXT,

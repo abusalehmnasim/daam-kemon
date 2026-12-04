@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only, raiseload
 
 from ..core.matcher import _sizes_equivalent
+from ..core.price_guard import filter_marketplace_outliers
 from ..database import get_session
 from ..models import PriceHistory, Product, StoreProduct
 from ..schemas.product import ProductGroupOut, ProductOut
@@ -130,6 +131,12 @@ async def get_product(
             ):
                 group.alternatives.append(other_group)
 
+        group.offerings = filter_marketplace_outliers(
+            group.offerings,
+            get_store=lambda o: o.store_name,
+            get_price=lambda o: o.price,
+            get_in_stock=lambda o: o.in_stock,
+        )
         group.offerings.sort(key=lambda o: (not o.in_stock, o.price))
         in_stock = [o for o in group.offerings if o.in_stock]
         cheapest = min(in_stock, key=lambda o: o.price) if in_stock else None

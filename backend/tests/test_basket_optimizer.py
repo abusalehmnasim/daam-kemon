@@ -66,3 +66,27 @@ def test_empty_basket_returns_empty_result():
     res = optimize([], STORES, FEES)
     assert res.single_store is None
     assert res.split == []
+
+
+def test_split_unlocks_free_delivery_tier_when_net_cheaper():
+    # Chaldal is free at >=1500 (otherwise 80); Pandamart is flat 60.
+    # Oil: Chaldal 1400, Pandamart 1500.
+    # Milk: Pandamart 195, Chaldal 200 (+5).
+    # Bread: Pandamart 50, Chaldal 200 (+150).
+    # Greedy split puts oil on Chaldal (1400+80=1480) and milk+bread on Pandamart (245+60=305) = 1785.
+    # Moving milk onto Chaldal pushes Chaldal to 1600 (>=1500 -> free delivery), leaving bread on Pandamart (50+60=110) = 1710 (saves 75).
+    items = [
+        _item("oil", "Oil", 1, ("chaldal", 1, 1400), ("pandamart", 2, 1500)),
+        _item("milk", "Milk", 1, ("chaldal", 3, 200), ("pandamart", 4, 195)),
+        _item("bread", "Bread", 1, ("chaldal", 5, 200), ("pandamart", 6, 50)),
+    ]
+    res = optimize(items, ["chaldal", "pandamart"], FEES)
+    assert res.single_store is not None
+    assert res.single_store.total == 1800.0  # Chaldal all-in (1400+200+200, free delivery)
+    assert len(res.split) == 2
+    by_store = {p.store: p for p in res.split}
+    assert by_store["chaldal"].items_subtotal == 1600.0
+    assert by_store["chaldal"].delivery_fee == 0.0
+    assert by_store["pandamart"].total == 110.0
+    assert sum(p.total for p in res.split) == 1710.0
+    assert res.split_savings == 90.0
