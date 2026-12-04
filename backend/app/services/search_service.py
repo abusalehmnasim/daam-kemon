@@ -124,6 +124,9 @@ async def search(
     search filter chips. They override whatever the normalizer parsed out of
     the query: an explicit user choice beats a heuristic.
     """
+    if category_filter and category_filter not in CATEGORIES:
+        return [], category_filter, None
+
     np = _parsed if _parsed is not None else normalize(query)
     store_display = await _store_display_map(session)
 

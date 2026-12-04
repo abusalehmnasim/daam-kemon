@@ -8,6 +8,18 @@ const scriptSrc = isProd
   ? "script-src 'self' 'unsafe-inline'"
   : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
 
+let publicApiOrigin = "";
+if (process.env.NEXT_PUBLIC_API_URL) {
+  try {
+    const parsed = new URL(process.env.NEXT_PUBLIC_API_URL);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      publicApiOrigin = parsed.origin;
+    }
+  } catch {
+    // Relative path (e.g. "/api") is already permitted by 'self'.
+  }
+}
+
 const nextConfig = {
   reactStrictMode: true,
   images: { unoptimized: true },
@@ -31,7 +43,7 @@ const nextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' https: data:",
               "font-src 'self' data:",
-              "connect-src 'self' https:",
+              `connect-src 'self'${publicApiOrigin ? ` ${publicApiOrigin}` : ""}`,
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "form-action 'self'",

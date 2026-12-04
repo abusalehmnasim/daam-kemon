@@ -290,3 +290,12 @@ def test_marketplace_bait_price_outlier_is_filtered_when_supermarkets_agree():
     res_fair = _aggregate_groups(fair_groups)
     assert res_fair[0].cheapest_price == 860.0
     assert res_fair[0].cheapest_store == "Daraz"
+
+
+async def test_unknown_category_filter_short_circuits_without_db():
+    session = _RecordingSession([])
+    groups, cat, size = await search(session, "", category_filter="dairy")
+    assert groups == []
+    assert cat == "dairy"
+    assert size is None
+    assert len(session.statements) == 0

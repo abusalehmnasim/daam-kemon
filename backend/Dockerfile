@@ -4,12 +4,17 @@
 # Ubuntu 20.04 deps that aren't all available on trixie.
 FROM python:3.11-slim-bookworm AS base
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 
 WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
+
+
+# Scraper runtime stage (includes Chromium + system deps; used by docker-compose scheduler).
+FROM base AS scraper
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 
 # Playwright runtime: split into two layers so a flaky Chromium CDN download
 # doesn't invalidate the (slow) apt step on retry.
@@ -23,6 +28,20 @@ COPY . .
 
 RUN useradd --create-home --uid 10001 appuser \
     && chmod -R a+rX /ms-playwright \
+    && chown -R appuser:appuser /app
+
+USER appuser
+CMD ["python", "-m", "scrapers.scheduler"]
+
+
+# Final default stage: slim API image for Render/production (no Chromium bloat).
+FROM base AS api
+
+ENV ENVIRONMENT=production
+
+COPY . .
+
+RUN useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app
 
 USER appuser

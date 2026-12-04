@@ -11,6 +11,14 @@ from ..database import Base
 
 
 class Basket(Base):
+    """Unused saved-basket table (client state currently lives in localStorage).
+
+    SECURITY NOTE (L-01): Before exposing API endpoints over this table, do NOT
+    look up rows by sequential `id` alone — FastAPI connects as the DB owner
+    (bypassing RLS). Use a UUIDv4 token/ID and enforce ownership (`user_id` from
+    a verified JWT or signed session) on every read and write.
+    """
+
     __tablename__ = "baskets"
 
     id: Mapped[int] = mapped_column(primary_key=True)
