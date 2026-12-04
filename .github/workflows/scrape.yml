@@ -76,12 +76,13 @@ jobs:
           ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           SCRAPE_OUTCOME: ${{ steps.run_scraper.outcome }}
+          STORE_TARGET: ${{ inputs.store || 'all' }}
           RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
         run: |
           {
             echo "## Scrape Workflow Failed"
             echo ""
-            echo "- Trigger store input: \`${{ inputs.store || 'all' }}\`"
+            echo "- Trigger store input: \`${STORE_TARGET}\`"
             echo "- Scraper step outcome: \`${SCRAPE_OUTCOME}\`"
             echo "- Check whether Supabase is paused (\`tenant/user not found\`), \`DATABASE_URL\` needs updating, or a store returned 0 items."
             echo "- Run URL: $RUN_URL"

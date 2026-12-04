@@ -29,10 +29,12 @@ jobs:
           done
 
       - name: Wake Render API & verify Supabase DB connection
+        env:
+          API_BASE_URL: ${{ vars.RENDER_API_URL || 'https://daamkemon-api.onrender.com' }}
         run: |
           echo "Waking Render API and executing SELECT 1 on Supabase..."
-          RESPONSE=$(curl -fsS --retry 5 --retry-delay 10 --retry-all-errors -m 90 "https://daamkemon-api.onrender.com/healthz/db")
-          echo "Render /healthz/db response: $RESPONSE"
+          curl -fsS --retry 5 --retry-delay 10 --retry-all-errors -m 90 "${API_BASE_URL%/}/healthz/db" | jq -e '.status == "ok"' > /dev/null
+          echo "Render /healthz/db check passed."
 
       - name: Verify Vercel proxy & categories query
         run: |
