@@ -16,9 +16,13 @@ export function productSlug(p: { id: number; name: string }): string {
   return `${base}-${p.id}`;
 }
 
+const MAX_PRODUCT_ID = 2_147_483_647;
+
 export function parseProductId(slug: string): number | null {
-  const match = slug.match(/-(\d+)$/);
-  if (match) return Number(match[1]);
-  const bare = Number(slug);
-  return Number.isInteger(bare) && bare > 0 ? bare : null;
+  if (!slug || slug.length > 200) return null;
+  const match = slug.match(/(?:^|-)([1-9]\d{0,9})$/);
+  if (!match) return null;
+  if (!slug.includes("-") && !/^[1-9]\d{0,9}$/.test(slug)) return null;
+  const id = Number(match[1]);
+  return Number.isSafeInteger(id) && id >= 1 && id <= MAX_PRODUCT_ID ? id : null;
 }

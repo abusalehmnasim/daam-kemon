@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 
 from app.database import get_session
 from app.main import app
-from app.schemas.basket import BasketOptimizeResponse
+from app.rate_limit import reset_rate_limits
+from app.schemas.basket import BasketItemIn, BasketOptimizeResponse
 from app.schemas.product import ProductGroupOut, ProductOut
 from app.schemas.search import AggregatedGroup
 
@@ -78,9 +79,11 @@ class FakeSession:
 def client():
     # Default: every route gets an empty fake session, so nothing ever touches
     # a real engine. Individual tests replace this with seeded results.
+    reset_rate_limits()
     app.dependency_overrides[get_session] = lambda: FakeSession()
     test_client = TestClient(app)
     yield test_client
+    reset_rate_limits()
     app.dependency_overrides.clear()
 
 
@@ -306,6 +309,63 @@ def test_get_product_found(client, monkeypatch):
     assert body["cheapest_price"] == 890.0
 
 
+def test_get_product_unifies_same_unique_code_and_returns_alternatives(client, monkeypatch):
+    async def fake_display_map(session):
+        return {"chaldal": "Chaldal", "shwapno": "Shwapno", "daraz": "Daraz"}
+
+    monkeypatch.setattr("app.api.products._store_display_map", fake_display_map)
+
+    sp1 = SimpleNamespace(
+        id=101, store_name="chaldal", store_product_name="Fresh Soyabean Oil 5L",
+        price=895.0, original_price=None, in_stock=True, store_product_url="https://chaldal.com/1",
+        image_url=None, delivery_fee=None, match_confidence=1.0, match_method="exact", is_sponsored=False,
+    )
+    sp2 = SimpleNamespace(
+        id=102, store_name="shwapno", store_product_name="Fresh Soybean Oil 5000ml",
+        price=880.0, original_price=900.0, in_stock=True, store_product_url="https://shwapno.com/2",
+        image_url=None, delivery_fee=None, match_confidence=0.85, match_method="brand", is_sponsored=False,
+    )
+    sp3 = SimpleNamespace(
+        id=103, store_name="daraz", store_product_name="Rupchanda Soybean Oil 5L",
+        price=890.0, original_price=None, in_stock=True, store_product_url="https://daraz.com/3",
+        image_url=None, delivery_fee=None, match_confidence=1.0, match_method="exact", is_sponsored=False,
+    )
+
+    p_main = SimpleNamespace(
+        id=1, name="Fresh Soybean Oil 5L", normalized_name="soybean oil",
+        brand="fresh", category="cooking_oil", subcategory="soybean",
+        size_value=5.0, size_unit="L", base_unit_qty=5000.0, is_loose=False,
+        barcode=None, store_listings=[sp1],
+    )
+    p_dup_unit = SimpleNamespace(
+        id=2, name="Fresh Soybean Oil 5000ML", normalized_name="soybean oil",
+        brand="fresh", category="cooking_oil", subcategory="soybean",
+        size_value=5000.0, size_unit="ML", base_unit_qty=5000.0, is_loose=False,
+        barcode=None, store_listings=[sp2],
+    )
+    p_alt_brand = SimpleNamespace(
+        id=3, name="Rupchanda Soybean Oil 5L", normalized_name="soybean oil",
+        brand="rupchanda", category="cooking_oil", subcategory="soybean",
+        size_value=5.0, size_unit="L", base_unit_qty=5000.0, is_loose=False,
+        barcode=None, store_listings=[sp3],
+    )
+
+    _use_session(FakeSession([FakeResult(scalar=p_main), FakeResult(rows=[p_dup_unit, p_alt_brand])]))
+
+    res = client.get("/products/1")
+    assert res.status_code == 200
+    body = res.json()
+    assert body["product"]["unique_code"] == "fresh:cooking_oil:soybean:5000ml"
+    # Both 5L and 5000ML Fresh listings unified under one product page, sorted cheapest first
+    assert [o["store_product_id"] for o in body["offerings"]] == [102, 101]
+    assert body["cheapest_price"] == 880.0
+    assert body["cheapest_store"] == "Shwapno"
+    # Rupchanda 5L surfaced as a same-size alternative brand
+    assert len(body["alternatives"]) == 1
+    assert body["alternatives"][0]["product"]["brand"] == "rupchanda"
+
+
+
 def test_list_categories(client):
     # Empty fake session => zero counts, but the full vocabulary tree still
     # renders. Exercises the real categories_grouped() assembly.
@@ -408,3 +468,185 @@ def test_basket_optimize(client, monkeypatch):
     body = res.json()
     assert body["split_savings"] == 0.0
     assert body["unresolved_items"] == ["mystery item"]
+
+
+def test_security_headers_present(client):
+    res = client.get("/healthz")
+    assert res.headers["x-content-type-options"] == "nosniff"
+    assert res.headers["x-frame-options"] == "DENY"
+    assert res.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
+
+def test_search_bounds_and_omits_canonical_by_default(client, monkeypatch):
+    assert client.get("/search", params={"q": "a" * 121}).status_code == 422
+    assert client.get("/search", params={"category": "c" * 65}).status_code == 422
+
+    group = AggregatedGroup(
+        category="cooking_oil",
+        subcategory="soybean",
+        display_name="5L Soybean Oil",
+        size_value=5.0,
+        size_unit="L",
+        offerings=[],
+        cheapest_price=890.0,
+    )
+    pg = ProductGroupOut(
+        product=ProductOut(
+            id=1, name="Fresh Soybean Oil 5L", brand="fresh",
+            category="cooking_oil", subcategory="soybean",
+            size_value=5.0, size_unit="L", is_loose=False,
+        ),
+        offerings=[],
+    )
+
+    async def fake_aggregated_search(session, q, **kwargs):
+        return ([group], [pg], "cooking_oil", "5L")
+
+    monkeypatch.setattr("app.api.search.aggregated_search", fake_aggregated_search)
+
+    default_res = client.get("/search", params={"q": "5L oil"})
+    assert default_res.status_code == 200
+    assert default_res.json()["canonical_groups"] == []
+
+    full_res = client.get("/search", params={"q": "5L oil", "include_canonical": "true"})
+    assert full_res.status_code == 200
+    assert len(full_res.json()["canonical_groups"]) == 1
+
+
+def test_click_same_host_edge_cases():
+    from app.api.click import _same_host
+
+    assert _same_host("HTTPS://WWW.Chaldal.com/p/5", "https://chaldal.com") is True
+    assert _same_host("https://evil.chaldal.com/p", "https://chaldal.com") is False
+    assert _same_host("https://user:pass@chaldal.com/p", "https://chaldal.com") is False
+    assert _same_host("https://evil.com\\@chaldal.com/p", "https://chaldal.com") is False
+    assert _same_host("https://chaldal.com:8443/p", "https://chaldal.com") is False
+
+
+def test_click_bounds_and_skips_prefetch_db_write(client):
+    assert client.get("/click/0").status_code == 422
+    assert client.get("/click/9999999999").status_code == 422
+    assert client.get("/click/1", params={"session_id": "s" * 65}).status_code == 422
+    assert client.get("/click/1", params={"referrer": "r" * 513}).status_code == 422
+
+    added = []
+
+    class _TrackingSession(FakeSession):
+        def add(self, obj):
+            added.append(obj)
+
+    sp = SimpleNamespace(id=1, store_name="chaldal", store_product_url="https://chaldal.com/p/1")
+    store = SimpleNamespace(name="chaldal", base_url="https://chaldal.com", affiliate_config={})
+
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    prefetch_res = client.get("/click/1", headers={"Sec-Purpose": "prefetch"}, follow_redirects=False)
+    assert prefetch_res.status_code == 302
+    assert prefetch_res.headers["location"] == "https://chaldal.com/p/1"
+    assert len(added) == 0
+
+    _use_session(_TrackingSession([FakeResult(scalar=sp), FakeResult(scalar=store)]))
+    real_res = client.get("/click/1", follow_redirects=False)
+    assert real_res.status_code == 302
+    assert len(added) == 1
+
+
+@pytest.mark.parametrize("env_val", ["production", "staging", "prod", ""])
+def test_admin_fails_closed_for_non_dev_environments(client, monkeypatch, env_val):
+    monkeypatch.setenv("ENVIRONMENT", env_val)
+    monkeypatch.delenv("ADMIN_API_KEY", raising=False)
+    assert client.get("/admin/scrape_runs").status_code == 503
+
+
+def test_admin_redacts_dsn_in_scrape_run_error(client, monkeypatch):
+    from datetime import datetime, timezone
+
+    monkeypatch.setenv("ADMIN_API_KEY", "s3cret")
+    run = SimpleNamespace(
+        id=1,
+        store_name="chaldal",
+        status="failed",
+        items_scraped=0,
+        items_matched=0,
+        started_at=datetime(2026, 7, 1, tzinfo=timezone.utc),
+        finished_at=None,
+        error="connection error: postgresql+asyncpg://u:pw@db.example:5432/postgres",
+    )
+    _use_session(FakeSession([FakeResult(rows=[run])]))
+
+    res = client.get("/admin/scrape_runs", headers={"X-Admin-Key": "s3cret"})
+    assert res.status_code == 200
+    err = res.json()[0]["error"]
+    assert "pw@db.example" not in err
+    assert "[REDACTED_URL]" in err
+
+
+def test_rate_limit_middleware_uses_rightmost_xff(client, monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_ENABLED", "true")
+    response = BasketOptimizeResponse(
+        single_store=None, split=[], split_savings=0.0, all_single_store=[], unresolved_items=[],
+    )
+
+    async def fake_opt(session, items, stores):
+        return response
+
+    monkeypatch.setattr("app.api.basket.optimize_basket", fake_opt)
+
+    for i in range(30):
+        res = client.post(
+            "/basket/optimize",
+            json={"items": []},
+            headers={"X-Forwarded-For": f"10.0.0.{i}, 198.51.100.10"},
+        )
+        assert res.status_code == 200
+
+    blocked = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={"X-Forwarded-For": "10.0.0.99, 198.51.100.10"},
+    )
+    assert blocked.status_code == 429
+    assert blocked.headers["retry-after"] == "60"
+
+    other_ip = client.post(
+        "/basket/optimize",
+        json={"items": []},
+        headers={"X-Forwarded-For": "198.51.100.10, 198.51.100.11"},
+    )
+    assert other_ip.status_code == 200
+
+
+async def test_basket_optimize_rejects_oversized_stores_and_batches_pids(client):
+    assert (
+        client.post(
+            "/basket/optimize",
+            json={"items": [], "stores": ["chaldal"] * 11},
+        ).status_code
+        == 422
+    )
+
+    from app.services.basket_service import optimize_basket
+
+    class _CountingSession(FakeSession):
+        def __init__(self, results=None):
+            super().__init__(results)
+            self.calls = 0
+
+        async def execute(self, *args, **kwargs):
+            self.calls += 1
+            return await super().execute(*args, **kwargs)
+
+    store = SimpleNamespace(name="chaldal", display_name="Chaldal", delivery_config={}, active=True)
+    sp = SimpleNamespace(
+        id=10, store_name="chaldal", store_product_name="Oil",
+        price=100.0, in_stock=True, match_confidence=1.0,
+    )
+    p1 = SimpleNamespace(id=1, name="P1", store_listings=[sp])
+    p2 = SimpleNamespace(id=2, name="P2", store_listings=[sp])
+    sess = _CountingSession([FakeResult(rows=[store]), FakeResult(rows=[p1, p2])])
+
+    await optimize_basket(
+        sess,
+        [BasketItemIn(product_id=1, quantity=1), BasketItemIn(product_id=2, quantity=2)],
+        None,
+    )
+    assert sess.calls == 2  # 1 store lookup + 1 batched product_id IN(...) lookup

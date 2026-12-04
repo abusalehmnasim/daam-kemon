@@ -9,6 +9,7 @@ from app.services.search_service import (
     _aggregate_groups,
     _brand_hint_from_name,
     _store_display_map,
+    aggregated_search,
     get_base_unit_qty,
     reset_store_display_cache,
     search,
@@ -218,3 +219,24 @@ def test_aggregate_groups_sorting_with_target():
     # 1L is closer to 2L (diff = 1000) than 5L (diff = 3000)
     assert res2[1].size_value == 1.0
     assert res2[2].size_value == 5.0
+
+
+async def test_aggregated_search_normalizes_query_once(monkeypatch):
+    import app.services.search_service as svc
+
+    reset_store_display_cache()
+    calls = 0
+    orig_normalize = svc.normalize
+
+    def counting_normalize(q):
+        nonlocal calls
+        calls += 1
+        return orig_normalize(q)
+
+    monkeypatch.setattr(svc, "normalize", counting_normalize)
+    session = _RecordingSession([
+        _Result([("chaldal", "Chaldal")]),
+        _Result([_fake_product(1)]),
+    ])
+    await aggregated_search(session, "5L oil")
+    assert calls == 1

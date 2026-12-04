@@ -32,12 +32,24 @@ class Settings:
         # Read live so tests / deploys can set it via the environment.
         return os.getenv("ENVIRONMENT", "development")
 
-    # strip each origin — "a.com, b.com" (space after comma) would otherwise
-    # yield " b.com", which never matches an Origin header and silently breaks
-    # CORS for every origin but the first.
-    cors_origins: list[str] = [
-        o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()
-    ]
+    @property
+    def is_dev(self) -> bool:
+        return self.environment.strip().lower() in ("development", "dev", "test")
+
+    @property
+    def rate_limit_enabled(self) -> bool:
+        return os.getenv("RATE_LIMIT_ENABLED", "true").strip().lower() == "true"
+
+    @property
+    def cors_origins(self) -> list[str]:
+        # strip each origin — "a.com, b.com" (space after comma) would otherwise
+        # yield " b.com", which never matches an Origin header and silently breaks
+        # CORS for every origin but the first.
+        return [
+            o.strip()
+            for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",")
+            if o.strip()
+        ]
 
 
 @lru_cache(maxsize=1)

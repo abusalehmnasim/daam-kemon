@@ -125,3 +125,20 @@ def test_exact_does_not_cross_subcategories():
     r = match(np, candidates)
     assert r.product_id is None
     assert r.method == "unmatched"
+
+
+def test_variant_conflict_does_not_exact_merge():
+    # Same brand + category + subcategory + size, but distinct product lines/flavors
+    # must drop to category/same_bucket (0.70), never merge as exact/brand (>= 0.85).
+    cand_det = _cand(1, "supreme detergent powder", "aci", "detergent", "powder", 1, "KG", 1000)
+    np_det = normalize("ACI Smart Detergent Powder 1 kg")
+    r_det = match(np_det, [cand_det])
+    assert r_det.confidence < 0.85
+    assert r_det.method == "category"
+
+    cand_noodle = _cand(2, "hot chicken ramen buldak fire noodles", "samyang", "noodles", "instant", 140, "G", 140)
+    np_noodle = normalize("Samyang Hot Chicken Ramen Cheese Noodles 140 gm")
+    r_noodle = match(np_noodle, [cand_noodle])
+    assert r_noodle.confidence < 0.85
+    assert r_noodle.method == "category"
+

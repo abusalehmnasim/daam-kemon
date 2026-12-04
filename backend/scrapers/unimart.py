@@ -17,6 +17,7 @@ Verified API parameters:
 from __future__ import annotations
 
 import logging
+import math
 from typing import AsyncIterator
 
 import httpx
@@ -176,10 +177,13 @@ class UnimartScraper(StoreScraper):
                     price = base_price * (1.0 - discount / 100.0)
                 else:
                     price = base_price
-                original_price = base_price
+                original_price = base_price if base_price > price else None
             else:
                 price = base_price
                 original_price = None
+
+            if not math.isfinite(price) or price <= 0:
+                return None
 
             # Stock checks
             status = prod.get("status", 1)

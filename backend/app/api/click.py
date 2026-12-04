@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import quote, urlparse
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,21 +14,57 @@ from ..models import OutboundClick, Store, StoreProduct
 
 router = APIRouter(prefix="/click", tags=["click"])
 
+_PREFETCH_MARKERS = ("prefetch", "preview", "prerender")
+
+
+def _effective_port(parsed) -> int | None:
+    if parsed.port is not None:
+        return parsed.port
+    scheme = (parsed.scheme or "").lower()
+    if scheme == "http":
+        return 80
+    if scheme == "https":
+        return 443
+    return None
+
 
 def _same_host(url: str, base: str | None) -> bool:
-    if not base:
+    if not url or not base or "\\" in url:
         return False
     try:
-        return urlparse(url).netloc == urlparse(base).netloc
+        u = urlparse(url)
+        b = urlparse(base)
     except ValueError:
         return False
+    if u.scheme.lower() not in ("http", "https"):
+        return False
+    if u.username is not None or u.password is not None:
+        return False
+    if not u.hostname or not b.hostname:
+        return False
+    u_host = u.hostname.lower().removeprefix("www.")
+    b_host = b.hostname.lower().removeprefix("www.")
+    if u_host != b_host:
+        return False
+    return u.port is None or u.port == _effective_port(b)
+
+
+def _is_prefetch(request: Request) -> bool:
+    if request.method == "HEAD":
+        return True
+    for hdr in ("purpose", "sec-purpose", "x-moz"):
+        val = request.headers.get(hdr, "").lower()
+        if any(marker in val for marker in _PREFETCH_MARKERS):
+            return True
+    return False
 
 
 @router.get("/{store_product_id}")
 async def track_click(
-    store_product_id: int,
-    session_id: str | None = None,
-    referrer: str | None = None,
+    request: Request,
+    store_product_id: int = Path(..., ge=1, le=2_147_483_647),
+    session_id: str | None = Query(None, max_length=64),
+    referrer: str | None = Query(None, max_length=512),
     session: AsyncSession = Depends(get_session),
 ):
     res = await session.execute(select(StoreProduct).where(StoreProduct.id == store_product_id))
@@ -36,13 +72,14 @@ async def track_click(
     if sp is None:
         raise HTTPException(status_code=404, detail="Listing not found")
 
-    session.add(OutboundClick(
-        store_product_id=sp.id,
-        store_name=sp.store_name,
-        session_id=session_id,
-        referrer=referrer,
-    ))
-    await session.commit()
+    if not _is_prefetch(request):
+        session.add(OutboundClick(
+            store_product_id=sp.id,
+            store_name=sp.store_name,
+            session_id=session_id,
+            referrer=referrer,
+        ))
+        await session.commit()
 
     res2 = await session.execute(select(Store).where(Store.name == sp.store_name))
     store = res2.scalar_one_or_none()

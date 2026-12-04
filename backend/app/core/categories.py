@@ -1032,7 +1032,8 @@ CATEGORIES = {
     "juice": {
         "display": "Juice & Nectar",
         "group": "Beverages",
-        "keywords": ["juice", "nectar", "mango drink"],
+        "keywords": ["juice", "nectar", "mango drink", "litchi drink",
+                     "lychee drink", "orange drink", "apple drink", "fruit drink"],
         "brands": ["pran", "shezan", "fresh", "danish", "frutika"],
         "units": ["L", "ML"],
         "subcategories": {},

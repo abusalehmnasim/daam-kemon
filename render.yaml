@@ -13,6 +13,7 @@ services:
     plan: free
     dockerfilePath: backend/Dockerfile
     dockerContext: backend
+    healthCheckPath: /healthz
     envVars:
       - key: DATABASE_URL
         sync: false # set in the dashboard to the Supabase connection string
@@ -25,5 +26,7 @@ services:
         value: production
       - key: ENABLE_SCHEDULER
         value: "false"
+      - key: CORS_ORIGINS
+        value: https://daam-kemon.vercel.app
       - key: ADMIN_API_KEY
         sync: false # set in the dashboard to a strong secret

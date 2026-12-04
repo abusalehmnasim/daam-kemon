@@ -5,6 +5,7 @@ import Link from "next/link";
 import { SiteNav } from "@/components/SiteNav";
 import { FloatingBasketPill } from "@/components/FloatingBasketPill";
 import { MobileBottomNav } from "@/components/MobileBottomNav";
+import { SITE_URL } from "@/lib/site";
 
 const sans = Hind_Siliguri({
   subsets: ["bengali", "latin"],
@@ -15,13 +16,14 @@ const sans = Hind_Siliguri({
 
 const display = Anek_Bangla({
   subsets: ["bengali", "latin"],
-  weight: ["700", "800"],
+  // Use variable font (covers weights 100–800); discrete weights return
+  // extensionless /l/font?kit=... URLs from Google Fonts that break next/font.
   variable: "--font-display",
   display: "swap",
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://daam-kemon.vercel.app"),
+  metadataBase: new URL(SITE_URL),
   title: "Daam Kemon — Grocery Price Intelligence for Bangladesh",
   description:
     "Compare grocery prices across Chaldal, Shwapno, Unimart, Agora, Daraz and Othoba — live daily price comparison.",

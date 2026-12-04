@@ -26,10 +26,12 @@ from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import delete, func, select
 
 from app.database import session_scope
-from app.models import ScrapeRun, StoreProduct
+from app.db_diagnostics import log_db_error, send_alert_webhook
+from app.models import OutboundClick, ScrapeRun, StoreProduct
+from app.security import redact_secrets
 
 from . import SCRAPERS
-from .runner import run_store
+from .runner import StoreRunResult, run_store
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 SCRAPE_INTERVAL_HOURS = float(os.getenv("SCRAPE_INTERVAL_HOURS", "6"))
 INTER_STORE_DELAY_S   = int(os.getenv("INTER_STORE_DELAY_S", "60"))   # be polite between stores
 STALE_DAYS            = int(os.getenv("STALE_DAYS", "7"))
+CLICK_RETENTION_DAYS  = int(os.getenv("CLICK_RETENTION_DAYS", "90"))
 RUN_ON_STARTUP        = os.getenv("RUN_ON_STARTUP", "true").lower() == "true"
 
 
@@ -54,18 +57,38 @@ async def scrape_all_stores() -> None:
     store_names = list(SCRAPERS.keys())
     random.shuffle(store_names)  # avoid alphabetical predictability
     logger.info("Starting scheduled scrape: %s", store_names)
+    results: list[StoreRunResult] = []
 
     for i, name in enumerate(store_names):
         cls = SCRAPERS[name]
         try:
-            await run_store(cls, categories=None)
-        except Exception:  # noqa: BLE001
-            logger.exception("[%s] run_store crashed at top level", name)
+            results.append(await run_store(cls, categories=None))
+        except Exception as exc:  # noqa: BLE001
+            diag = log_db_error(logger, f"[{name}] run_store crashed at top level", exc)
+            logger.exception("[%s] run_store crash stack trace:", name)
+            results.append(StoreRunResult(name, "failed", 0, 0, diag))
         if i < len(store_names) - 1:
             jitter = random.uniform(0, 30)
             await asyncio.sleep(INTER_STORE_DELAY_S + jitter)
 
-    logger.info("Scheduled scrape complete")
+    failed = [r for r in results if r.status == "failed"]
+    if failed:
+        details = "\n".join(
+            f"- {r.store_name}: scraped={r.scraped}, error={r.error or 'failed'}"
+            for r in failed
+        )
+        logger.error(
+            "Scheduled scrape finished with %d/%d failed store(s):\n%s",
+            len(failed),
+            len(results),
+            details,
+        )
+        await send_alert_webhook(
+            f"Daam Kemon scheduled scrape failed ({len(failed)}/{len(results)} stores)",
+            details,
+        )
+    else:
+        logger.info("Scheduled scrape complete (%d stores healthy)", len(results))
 
 
 def _stores_safe_to_prune(recent_max_scraped: dict[str, int]) -> set[str]:
@@ -87,31 +110,45 @@ async def cleanup_stale_listings() -> None:
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=STALE_DAYS)
     window_start = now - timedelta(days=STALE_DAYS)
-    async with session_scope() as session:
-        rows = (
-            await session.execute(
-                select(ScrapeRun.store_name, func.max(ScrapeRun.items_scraped))
-                .where(ScrapeRun.started_at >= window_start)
-                .group_by(ScrapeRun.store_name)
+    try:
+        async with session_scope() as session:
+            if CLICK_RETENTION_DAYS > 0:
+                click_cutoff = now - timedelta(days=CLICK_RETENTION_DAYS)
+                click_res = await session.execute(
+                    delete(OutboundClick).where(OutboundClick.clicked_at < click_cutoff)
+                )
+                logger.info(
+                    "Cleanup: deleted %s outbound clicks older than %sd",
+                    click_res.rowcount, CLICK_RETENTION_DAYS,
+                )
+
+            rows = (
+                await session.execute(
+                    select(ScrapeRun.store_name, func.max(ScrapeRun.items_scraped))
+                    .where(ScrapeRun.started_at >= window_start)
+                    .group_by(ScrapeRun.store_name)
+                )
+            ).all()
+            healthy = _stores_safe_to_prune({name: (mx or 0) for name, mx in rows})
+            if not healthy:
+                logger.warning(
+                    "Cleanup skipped: no store scraped >0 items since %s — refusing to "
+                    "delete listings so a broken scraper can't wipe the catalog.",
+                    window_start.isoformat(),
+                )
+                return
+            result = await session.execute(
+                delete(StoreProduct)
+                .where(StoreProduct.last_seen_at < cutoff)
+                .where(StoreProduct.store_name.in_(healthy))
             )
-        ).all()
-        healthy = _stores_safe_to_prune({name: (mx or 0) for name, mx in rows})
-        if not healthy:
-            logger.warning(
-                "Cleanup skipped: no store scraped >0 items since %s — refusing to "
-                "delete listings so a broken scraper can't wipe the catalog.",
-                window_start.isoformat(),
+            logger.info(
+                "Cleanup: deleted %s stale listings from healthy stores %s",
+                result.rowcount, sorted(healthy),
             )
-            return
-        result = await session.execute(
-            delete(StoreProduct)
-            .where(StoreProduct.last_seen_at < cutoff)
-            .where(StoreProduct.store_name.in_(healthy))
-        )
-        logger.info(
-            "Cleanup: deleted %s stale listings from healthy stores %s",
-            result.rowcount, sorted(healthy),
-        )
+    except Exception as exc:
+        log_db_error(logger, "Scheduled stale-listing cleanup failed", exc)
+        raise
 
 
 # --- Entry point ------------------------------------------------------------
@@ -127,7 +164,7 @@ def start_scheduler_in_background() -> AsyncIOScheduler:
 
     _scheduler = AsyncIOScheduler(timezone="UTC")
 
-    # Periodic scrape
+    # Periodic scrape (1h grace window avoids silent APScheduler misfire drops)
     _scheduler.add_job(
         scrape_all_stores,
         trigger=IntervalTrigger(hours=SCRAPE_INTERVAL_HOURS),
@@ -135,6 +172,7 @@ def start_scheduler_in_background() -> AsyncIOScheduler:
         name=f"Scrape all stores every {SCRAPE_INTERVAL_HOURS}h",
         max_instances=1,            # never overlap with itself
         coalesce=True,
+        misfire_grace_time=3600,
     )
     # Daily cleanup at 03:00 UTC (~09:00 BST) — outside likely scrape windows
     _scheduler.add_job(
@@ -144,6 +182,7 @@ def start_scheduler_in_background() -> AsyncIOScheduler:
         name=f"Delete listings unseen for {STALE_DAYS}+ days",
         max_instances=1,
         coalesce=True,
+        misfire_grace_time=3600,
     )
 
     _scheduler.start()
@@ -168,12 +207,15 @@ async def main_async() -> None:
 async def _kick_initial_run() -> None:
     await asyncio.sleep(5)  # let the DB finish coming up if we started in parallel
 
-    # Smart throttle check: don't run if we had a successful scrape recently
+    # Smart throttle check: only skip if we recently scraped >0 items successfully.
     try:
         async with session_scope() as session:
             from sqlalchemy import text
             result = await session.execute(
-                text("SELECT MAX(finished_at) FROM scrape_runs WHERE status = 'success'")
+                text(
+                    "SELECT MAX(finished_at) FROM scrape_runs "
+                    "WHERE status IN ('success', 'partial') AND items_scraped > 0"
+                )
             )
             last_finished = result.scalar()
 
@@ -189,14 +231,14 @@ async def _kick_initial_run() -> None:
             if elapsed < interval:
                 logger.info("Skipping startup scrape: last successful run was %s ago (threshold is %s)", elapsed, interval)
                 return
-    except Exception as check_err:
-        logger.warning(f"Could not check last scrape run status: {check_err}. Proceeding with startup run.")
+    except Exception as check_err:  # noqa: BLE001
+        log_db_error(logger, "Startup scrape throttle check failed (proceeding with startup run)", check_err)
 
     logger.info("Running initial scrape on startup (RUN_ON_STARTUP=true)")
     try:
         await scrape_all_stores()
-    except Exception:  # noqa: BLE001
-        logger.exception("Initial scrape failed")
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Initial scrape failed: %s", redact_secrets(str(exc)))
 
 
 def main() -> None:

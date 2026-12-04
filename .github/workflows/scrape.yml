@@ -10,6 +10,18 @@ on:
         description: "Which store to scrape (a store key, or 'all')"
         required: false
         default: "all"
+        type: choice
+        options:
+          - all
+          - chaldal
+          - shwapno
+          - othoba
+          - unimart
+          - daraz
+          - agora
+
+permissions:
+  contents: read
 
 # Never let two scrapes write to the DB at once (e.g. a manual run during the
 # scheduled one). Queue instead of cancelling so an in-progress scrape finishes.
@@ -19,19 +31,17 @@ concurrency:
 
 jobs:
   scrape:
-    name: Scrape ${{ github.event.inputs.store || 'all' }}
+    name: Scrape (${{ inputs.store || 'all' }})
     runs-on: ubuntu-latest
     timeout-minutes: 330 # under the 6h hard limit; a full all-stores run is ~2-3h
     defaults:
       run:
         working-directory: backend
-    env:
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
         with:
           python-version: "3.11"
           cache: pip
@@ -45,9 +55,46 @@ jobs:
         run: python -m playwright install --with-deps chromium
 
       - name: Run scraper
-        run: python -m scrapers.runner --store "${{ github.event.inputs.store || 'all' }}"
+        id: run_scraper
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          STORE_TARGET: ${{ inputs.store || 'all' }}
+        run: python -m scrapers.runner --store "$STORE_TARGET"
 
       - name: Clean up stale listings
         # Drop StoreProducts not seen in STALE_DAYS (default 7) so delisted
         # products fall out of search. Safe: daily runs keep everything fresh.
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: python -c "import asyncio; from scrapers.scheduler import cleanup_stale_listings; asyncio.run(cleanup_stale_listings())"
+
+      - name: Notify on workflow failure
+        if: ${{ failure() }}
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SCRAPE_OUTCOME: ${{ steps.run_scraper.outcome }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          {
+            echo "## Scrape Workflow Failed"
+            echo ""
+            echo "- Trigger store input: \`${{ inputs.store || 'all' }}\`"
+            echo "- Scraper step outcome: \`${SCRAPE_OUTCOME}\`"
+            echo "- Check whether Supabase is paused (\`tenant/user not found\`), \`DATABASE_URL\` needs updating, or a store returned 0 items."
+            echo "- Run URL: $RUN_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # run_scraper already sends store-level webhook details on exit 1/2.
+          if [ "$SCRAPE_OUTCOME" = "failure" ]; then exit 0; fi
+          WEBHOOK_URL="${ALERT_WEBHOOK_URL:-$SLACK_WEBHOOK_URL}"
+          if [ -z "$WEBHOOK_URL" ]; then exit 0; fi
+          MSG=":warning: Daam Kemon Scrape workflow FAILED (setup or cleanup step). See: $RUN_URL"
+          if echo "$WEBHOOK_URL" | grep -qi "discord.com/api/webhooks"; then
+            PAYLOAD=$(jq -nc --arg msg "$MSG" '{content: $msg}')
+          else
+            PAYLOAD=$(jq -nc --arg msg "$MSG" '{text: $msg}')
+          fi
+          curl -fsS -X POST "$WEBHOOK_URL" -H 'Content-Type: application/json' -d "$PAYLOAD" || true

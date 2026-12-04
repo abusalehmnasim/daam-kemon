@@ -31,6 +31,7 @@ class ProductOut(BaseModel):
     size_value: Optional[float] = None
     size_unit: Optional[str] = None
     is_loose: bool = False
+    unique_code: Optional[str] = None
 
 
 class ProductGroupOut(BaseModel):

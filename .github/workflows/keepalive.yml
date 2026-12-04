@@ -10,29 +10,59 @@ on:
     - cron: "0 */6 * * *"
   workflow_dispatch: {}
 
+permissions:
+  actions: write
+
 jobs:
   ping:
     name: Ping Daam Kemon API & Database
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Ping API Health
+      - name: Keep scheduled workflows active via GitHub API
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          echo "Pinging API health endpoint..."
-          curl -sf -m 30 "https://daam-kemon.vercel.app/api/healthz" || exit 1
+          for wf_id in $(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows" --jq '.workflows[].id'); do
+            echo "Ensuring workflow ${wf_id} is enabled..."
+            gh api --method PUT "/repos/${GITHUB_REPOSITORY}/actions/workflows/${wf_id}/enable" || true
+          done
 
-      - name: Ping Database via Categories (triggers real SQL query)
+      - name: Wake Render API & verify Supabase DB connection
         run: |
-          echo "Pinging categories to keep Supabase DB active..."
-          curl -sf -m 60 "https://daam-kemon.vercel.app/api/categories" > /dev/null || exit 1
+          echo "Waking Render API and executing SELECT 1 on Supabase..."
+          RESPONSE=$(curl -fsS --retry 5 --retry-delay 10 --retry-all-errors -m 90 "https://daamkemon-api.onrender.com/healthz/db")
+          echo "Render /healthz/db response: $RESPONSE"
 
-      - name: Ping Search
+      - name: Verify Vercel proxy & categories query
         run: |
-          echo "Pinging search endpoint..."
-          curl -sf -m 60 "https://daam-kemon.vercel.app/api/search?q=oil" > /dev/null || exit 1
+          echo "Verifying Vercel -> Render -> Supabase path..."
+          curl -fsS --retry 3 --retry-delay 5 --retry-all-errors -m 60 "https://daam-kemon.vercel.app/api/categories" > /dev/null
+          echo "End-to-end keepalive succeeded."
 
-      - name: Check out repo for keepalive
-        uses: actions/checkout@v4
+      - name: Alert on keepalive failure
+        if: ${{ failure() }}
+        env:
+          ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          {
+            echo "## Keepalive Failed"
+            echo ""
+            echo "Could not verify Render + Supabase health. Common causes:"
+            echo "- Supabase free-tier project auto-paused (resume in Supabase dashboard -> Project Settings -> Restore/Resume)"
+            echo "- Render service \`daamkemon-api\` failed cold start or \`DATABASE_URL\` is invalid/outdated"
+            echo ""
+            echo "Inspect logs in Render (\`daamkemon-api\`) and this run: $RUN_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Keep GitHub Actions schedule active
-        uses: gautamkrishnar/keepalive-workflow@v2
+          WEBHOOK_URL="${ALERT_WEBHOOK_URL:-$SLACK_WEBHOOK_URL}"
+          if [ -z "$WEBHOOK_URL" ]; then exit 0; fi
+          MSG=":warning: Daam Kemon keepalive FAILED — Render API or Supabase DB may be paused/unreachable. See: $RUN_URL"
+          if echo "$WEBHOOK_URL" | grep -qi "discord.com/api/webhooks"; then
+            PAYLOAD=$(jq -nc --arg msg "$MSG" '{content: $msg}')
+          else
+            PAYLOAD=$(jq -nc --arg msg "$MSG" '{text: $msg}')
+          fi
+          curl -fsS -X POST "$WEBHOOK_URL" -H 'Content-Type: application/json' -d "$PAYLOAD" || true

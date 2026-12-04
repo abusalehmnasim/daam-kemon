@@ -22,6 +22,7 @@ Patch CSS selectors and regexes at the top when Shwapno redesigns.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import AsyncIterator
 
@@ -154,7 +155,7 @@ class ShwapnoScraper(StoreScraper):
                 m = _PRICE_RE.search(inner)
                 if m:
                     price = _parse_price(m.group(0))
-            if price is None:
+            if price is None or not math.isfinite(price) or price <= 0:
                 return None
 
             # Name

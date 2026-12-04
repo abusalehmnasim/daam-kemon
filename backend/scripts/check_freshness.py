@@ -33,9 +33,22 @@ from datetime import datetime, timezone
 from sqlalchemy import func, select
 
 from app.database import dispose, session_scope
+from app.db_diagnostics import fatal_db_hint
 from app.models import Store, StoreProduct
+from app.security import redact_secrets
 
 MAX_AGE_HOURS = float(os.getenv("MAX_AGE_HOURS", "36"))
+
+
+def _append_step_summary(markdown: str) -> None:
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    try:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write(markdown.rstrip() + "\n")
+    except OSError:
+        pass
 
 
 async def _check() -> int:
@@ -95,13 +108,14 @@ async def _check() -> int:
 
     print("-" * 72)
     if stale:
-        print(
-            f"\nFAIL: {len(stale)} of {len(active)} active store(s) stale (> {MAX_AGE_HOURS:.0f}h): "
+        msg = (
+            f"FAIL: {len(stale)} of {len(active)} active store(s) stale (> {MAX_AGE_HOURS:.0f}h): "
             f"{', '.join(stale)}.\n"
             "The site may be serving stale prices. Check the latest 'Scrape prices' "
-            "Actions run and whether the Supabase project is paused.",
-            file=sys.stderr,
+            "Actions run and whether the Supabase project is paused."
         )
+        print(f"\n{msg}", file=sys.stderr)
+        _append_step_summary(f"## Freshness Check FAILED\n\n{msg}")
         return 1
 
     print(f"\nOK: all {len(active)} active store(s) fresh within {MAX_AGE_HOURS:.0f}h.")
@@ -112,7 +126,15 @@ async def _main() -> int:
     try:
         return await _check()
     except Exception as exc:  # DB unreachable, missing tables, bad URL, etc.
-        print(f"FRESHNESS: could not evaluate freshness: {exc!r}", file=sys.stderr)
+        safe_err = redact_secrets(repr(exc))
+        hint = fatal_db_hint(exc)
+        print(f"FRESHNESS: could not evaluate freshness: {safe_err}", file=sys.stderr)
+        if hint:
+            print(f"CRITICAL HINT: {hint}", file=sys.stderr)
+        _append_step_summary(
+            f"## Freshness Check ERROR\n\nCould not reach database: `{safe_err}`"
+            + (f"\n\n**Hint:** {hint}" if hint else "")
+        )
         return 2
     finally:
         await dispose()

@@ -12,6 +12,7 @@ any browser evaluation hangs while correctly retrieving out-of-stock items.
 from __future__ import annotations
 
 import logging
+import math
 from typing import AsyncIterator
 
 import httpx
@@ -124,6 +125,8 @@ class ChaldalScraper(StoreScraper):
                 return None
 
             price = float(price)
+            if not math.isfinite(price) or price <= 0:
+                return None
             url = f"{self.base_url}/{slug}"
             sku = f"chaldal:{slug}"
 

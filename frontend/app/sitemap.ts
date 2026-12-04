@@ -1,10 +1,9 @@
 import type { MetadataRoute } from "next";
 import { getProductsForSitemap } from "@/lib/server-api";
+import { SITE_URL } from "@/lib/site";
 import { productSlug } from "@/lib/slug";
 
 export const revalidate = 86400;
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://daamkemon.vercel.app";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticUrls: MetadataRoute.Sitemap = [

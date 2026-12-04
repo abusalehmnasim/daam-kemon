@@ -186,3 +186,44 @@ def test_keyword_collision_regression_guards():
     assert tuna.subcategory == "fish"
     assert tuna.category != "cooking_oil"
 
+
+def test_unique_code_binds_cross_store_branded_staples():
+    a = normalize("Fresh Soyabean Oil (5 Litre)")
+    b = normalize("Fresh Fortified Soybean Oil 5000 ml")
+    c = normalize("ফ্রেশ সয়াবিন তেল ৫ লিটার")
+    assert a.unique_code == "fresh:cooking_oil:soybean:5000ml"
+    assert a.unique_code == b.unique_code == c.unique_code
+
+
+def test_unique_code_separates_branded_flavor_variants():
+    mango = normalize("Pran Mango Juice 1L")
+    litchi = normalize("Pran Litchi Drink 1000ml")
+    assert mango.unique_code == "pran:juice:std:mango:1000ml"
+    assert litchi.unique_code == "pran:juice:std:litchi:1000ml"
+    assert mango.unique_code != litchi.unique_code
+
+    smart = normalize("ACI Smart Detergent Powder 1 kg")
+    supreme = normalize("ACI Supreme Detergent Powder 1kg")
+    assert smart.unique_code != supreme.unique_code
+
+
+def test_unique_code_two_tier_unbranded_logic():
+    # Tier 1: Commodity / fresh produce / loose goods bind across stores & units
+    o1 = normalize("Deshi Onion 1kg")
+    o2 = normalize("দেশি পেঁয়াজ ১০০০ গ্রাম")
+    assert o1.unique_code == "commodity:onion:deshi:1000g"
+    assert o1.unique_code == o2.unique_code
+
+    r1 = normalize("Miniket Rice (Loose) 5 KG")
+    r2 = normalize("খোলা মিনিকেট চাল ৫ কেজি")
+    assert r1.unique_code == "loose:rice:miniket:5000g"
+    assert r1.unique_code == r2.unique_code
+
+    # Tier 2: Unbranded packaged goods keep normalized name slug so different products don't collide
+    p1 = normalize("Amon Rice 1 kg")
+    p2 = normalize("Sushi Rice 1 kg")
+    assert p1.unique_code.startswith("unbranded:rice:")
+    assert p2.unique_code.startswith("unbranded:rice:")
+    assert p1.unique_code != p2.unique_code
+
+

@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.categories import CATEGORIES, find_brand, find_category_by_exact_name
-from ..core.normalizer import normalize
+from ..core.normalizer import NormalizedProduct, build_unique_code, normalize
 from ..models import Product, Store, StoreProduct
 from ..schemas.product import ProductGroupOut, ProductOut, StoreOfferingOut
 from ..schemas.search import AggregatedGroup, AggregatedOffering
@@ -61,6 +61,24 @@ def _build_offering(sp: StoreProduct, store_display: str) -> StoreOfferingOut:
     )
 
 
+def product_unique_code(product: Product) -> str | None:
+    existing = getattr(product, "barcode", None)
+    if existing:
+        return existing
+    size_val = float(product.size_value) if getattr(product, "size_value", None) is not None else None
+    base_qty_raw = getattr(product, "base_unit_qty", None)
+    base_qty = float(base_qty_raw) if base_qty_raw is not None else get_base_unit_qty(size_val, product.size_unit)
+    return build_unique_code(
+        product.category,
+        product.subcategory,
+        product.brand,
+        product.size_unit,
+        base_qty,
+        product.is_loose,
+        getattr(product, "normalized_name", None) or product.name,
+    )
+
+
 async def _build_group(session: AsyncSession, product: Product, store_display: dict[str, str]) -> ProductGroupOut:
     offerings = [_build_offering(sp, store_display.get(sp.store_name, sp.store_name)) for sp in product.store_listings]
     in_stock = [o for o in offerings if o.in_stock]
@@ -75,6 +93,7 @@ async def _build_group(session: AsyncSession, product: Product, store_display: d
             size_value=float(product.size_value) if product.size_value else None,
             size_unit=product.size_unit,
             is_loose=product.is_loose,
+            unique_code=product_unique_code(product),
         ),
         offerings=sorted(offerings, key=lambda o: (not o.in_stock, o.price)),
         cheapest_price=cheapest.price if cheapest else None,
@@ -89,6 +108,7 @@ async def search(
     limit: int = 30,
     category_filter: Optional[str] = None,
     subcategory_filter: Optional[str] = None,
+    _parsed: NormalizedProduct | None = None,
 ) -> tuple[list[ProductGroupOut], Optional[str], Optional[str]]:
     """Run a user query against the catalog.
 
@@ -97,7 +117,7 @@ async def search(
     search filter chips. They override whatever the normalizer parsed out of
     the query: an explicit user choice beats a heuristic.
     """
-    np = normalize(query)
+    np = _parsed if _parsed is not None else normalize(query)
     store_display = await _store_display_map(session)
 
     # A bare category name ("milk", "chicken") often can't resolve via the
@@ -295,15 +315,14 @@ async def aggregated_search(
     subcategory_filter: Optional[str] = None,
 ):
     """Public entry point: run the canonical search, then collapse to buckets."""
+    np = normalize(query)
     canonical, category, size = await search(
         session,
         query,
         limit=limit,
         category_filter=category_filter,
         subcategory_filter=subcategory_filter,
+        _parsed=np,
     )
-    from ..core.normalizer import normalize
-    np = normalize(query)
-    target_qty = np.base_unit_qty
-    groups = _aggregate_groups(canonical, target_qty)
+    groups = _aggregate_groups(canonical, np.base_unit_qty)
     return groups, canonical, category, size

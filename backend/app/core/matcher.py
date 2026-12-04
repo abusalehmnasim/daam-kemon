@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Optional, Sequence
 
-from .normalizer import NormalizedProduct
+from .normalizer import NormalizedProduct, build_unique_code, extract_variant
 
 # Tolerance for "same size" — store sizes are typically exact, but allow 2%
 # slop for human-reported weights (e.g. rice 1000g vs 998g).
@@ -45,10 +45,10 @@ class CandidateProduct:
     a result set from Postgres).
     """
     __slots__ = ("id", "normalized_name", "brand", "category", "subcategory",
-                 "size_value", "size_unit", "base_unit_qty", "is_loose")
+                 "size_value", "size_unit", "base_unit_qty", "is_loose", "unique_code")
 
     def __init__(self, id, normalized_name, brand, category, subcategory,
-                 size_value, size_unit, base_unit_qty, is_loose):
+                 size_value, size_unit, base_unit_qty, is_loose, unique_code=None):
         self.id = id
         self.normalized_name = normalized_name
         self.brand = brand
@@ -58,6 +58,15 @@ class CandidateProduct:
         self.size_unit = size_unit
         self.base_unit_qty = base_unit_qty
         self.is_loose = is_loose
+        self.unique_code = unique_code or build_unique_code(
+            category, subcategory, brand, size_unit, base_unit_qty, is_loose, normalized_name or ""
+        )
+
+
+def _variants_conflict(np: NormalizedProduct, c: CandidateProduct) -> bool:
+    np_var = extract_variant(np.category, np.subcategory, np.normalized_name)
+    c_var = extract_variant(c.category, c.subcategory, c.normalized_name or "")
+    return bool(np_var and c_var and np_var != c_var)
 
 
 def _sizes_equivalent(a: Optional[float], b: Optional[float]) -> bool:
@@ -95,6 +104,7 @@ def match(np: NormalizedProduct, candidates: Sequence[CandidateProduct]) -> Matc
         for c in same_cat:
             if (c.brand == np.brand
                     and c.subcategory == np.subcategory
+                    and not _variants_conflict(np, c)
                     and _sizes_equivalent(c.base_unit_qty, np.base_unit_qty)
                     and c.size_unit == np.size_unit):
                 return MatchResult(c.id, 1.00, "exact",
@@ -107,6 +117,7 @@ def match(np: NormalizedProduct, candidates: Sequence[CandidateProduct]) -> Matc
         for c in same_cat:
             if (c.brand == np.brand
                     and c.subcategory == np.subcategory
+                    and not _variants_conflict(np, c)
                     and _sizes_equivalent(c.base_unit_qty, np.base_unit_qty)):
                 return MatchResult(c.id, 0.85, "brand",
                                    f"brand={np.brand}, sub={np.subcategory} (cross-unit size match)")

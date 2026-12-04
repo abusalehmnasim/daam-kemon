@@ -70,7 +70,10 @@ export function AggregatedGroupCard({ group }: { group: AggregatedGroup }) {
     return highestPrice - group.cheapest_price;
   }, [group.cheapest_price, highestPrice]);
 
-  const thumb = useMemo(() => rows.find((o) => o.image_url)?.image_url ?? null, [rows]);
+  const thumb = useMemo(
+    () => rows.find((o) => o.image_url?.startsWith("https://"))?.image_url ?? null,
+    [rows]
+  );
 
   const handleAdd = (off: AggregatedOffering) => {
     addToBasket({
@@ -216,6 +219,14 @@ export function AggregatedGroupCard({ group }: { group: AggregatedGroup }) {
               </div>
 
               <div className="mt-3 flex items-center justify-end gap-2">
+                {o.product_id != null && (
+                  <Link
+                    href={`/product/${productSlug({ id: o.product_id, name: o.product_name })}`}
+                    className="inline-flex h-8 items-center rounded-full border border-white/15 bg-white/5 px-3 text-xs font-semibold text-white/80 transition-colors hover:border-white/30 hover:bg-white/10 hover:text-white"
+                  >
+                    Compare
+                  </Link>
+                )}
                 {o.in_stock && (
                   <button
                     onClick={() => handleAdd(o)}

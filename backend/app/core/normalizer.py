@@ -20,7 +20,13 @@ import unicodedata
 from dataclasses import asdict, dataclass
 from typing import Optional
 
-from .categories import CANONICAL_TO_ALIASES, find_brand, find_category, find_subcategory
+from .categories import (
+    CANONICAL_TO_ALIASES,
+    CATEGORIES,
+    find_brand,
+    find_category,
+    find_subcategory,
+)
 
 # --- Bangla numeral & unit translation -------------------------------------
 
@@ -119,6 +125,7 @@ class NormalizedProduct:
     size_unit: Optional[str]     # canonical: L, ML, KG, G, PCS
     base_unit_qty: Optional[float]   # quantity in base unit (ml/g/pcs) for per-unit math
     is_loose: bool
+    unique_code: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -184,7 +191,152 @@ def _extract_size(text: str) -> tuple[Optional[float], Optional[str], Optional[f
 
 
 # Hints that a listing is loose / unpackaged
+# Hints that a listing is loose / unpackaged
 _LOOSE_HINTS = ("loose", "open", "khola", "খোলা", "কাঁচা")
+
+# Categories where a single brand sells distinct flavors/product lines at the same size
+_VARIANT_CATEGORIES = {
+    "biscuits", "chips", "chanachur", "chocolate_candy", "rusk_toast",
+    "noodles", "juice", "soft_drink", "drink_mix", "tea", "coffee",
+    "soap", "shampoo", "skin_care", "oral_care", "detergent", "dishwash",
+    "surface_cleaners", "ready_mix", "soups_stock", "spreads", "pickles",
+    "sauces_other", "tomato_sauce", "ice_cream", "frozen_snacks",
+}
+
+_VARIANT_KEYWORDS: dict[str, list[str]] = {
+    "mango": ["mango", "aam", "আম"],
+    "orange": ["orange", "malta", "কমলা"],
+    "litchi": ["litchi", "lychee", "লিচু"],
+    "apple": ["apple", "আপেল"],
+    "pineapple": ["pineapple", "আনারস"],
+    "strawberry": ["strawberry", "স্ট্রবেরি"],
+    "pomegranate": ["pomegranate", "dalim", "ডালিম"],
+    "tamarind": ["tamarind", "tetul", "তেঁতুল"],
+    "guava": ["guava", "পেয়ারা"],
+    "lemon": ["lemon", "lime", "লেবু"],
+    "vanilla": ["vanilla", "ভ্যানিলা"],
+    "chocolate": ["chocolate", "choco", "চকলেট"],
+    "butter": ["butter", "মাখন"],
+    "cheese": ["cheese", "চিজ"],
+    "buldak": ["buldak", "fire"],
+    "naga": ["naga", "নাগা"],
+    "bbq": ["bbq", "barbecue", "বারবিকিউ"],
+    "cream_onion": ["cream onion", "sour cream"],
+    "toast": ["toast", "rusk", "টোস্ট"],
+    "wafer": ["wafer", "ওয়েফার"],
+    "bourbon": ["bourbon"],
+    "marie": ["marie", "মেরি"],
+    "digestive": ["digestive"],
+    "horlicks": ["horlicks", "হরলিক্স"],
+    "lexus": ["lexus", "লেক্সাস"],
+    "nutty": ["nutty", "peanut", "cashew", "badam"],
+    "smart": ["smart"],
+    "supreme": ["supreme"],
+    "english_breakfast": ["english breakfast"],
+    "earl_grey": ["earl grey"],
+    "mint": ["mint", "পুদিনা"],
+    "tulsi": ["tulsi", "তুলসী"],
+    "original": ["original"],
+    "nourishing": ["nourishing", "nourish"],
+    "aloe": ["aloe", "অ্যালোভেরা"],
+    "papaya": ["papaya", "পেঁপে"],
+    "cucumber": ["cucumber", "শসা"],
+    "firni": ["firni", "ফিরনি"],
+    "faluda": ["faluda", "ফালুদা"],
+    "haleem": ["haleem", "হালিম"],
+    "payesh": ["payesh", "পায়েস"],
+}
+
+_VARIANT_PATTERNS = {
+    v: [
+        re.compile(r"(?<![a-zA-Z\u0980-\u09ff])" + re.escape(kw) + r"(?![a-zA-Z\u0980-\u09ff])", re.IGNORECASE)
+        for kw in kws
+    ]
+    for v, kws in _VARIANT_KEYWORDS.items()
+}
+
+_SLUG_NOISE = {
+    "bd", "in", "th", "my", "tr", "es", "ua", "vn", "cn", "pkt", "pack",
+    "gm", "kg", "ml", "ltr", "lt", "pcs", "pc", "free", "buy", "get",
+}
+
+
+def _format_base_size(base_unit_qty: Optional[float], size_unit: Optional[str]) -> str:
+    if base_unit_qty is None or not size_unit:
+        return "nosize"
+    u = size_unit.upper()
+    family = "ml" if u in ("L", "ML") else ("g" if u in ("KG", "G") else "pcs")
+    q = float(base_unit_qty)
+    val = int(round(q)) if abs(q - round(q)) < 0.05 else round(q, 1)
+    return f"{val}{family}"
+
+
+def extract_variant(
+    category: Optional[str], subcategory: Optional[str], text_lower: str
+) -> Optional[str]:
+    """Extract a distinguishing flavor/line token for variant-sensitive categories."""
+    if not category or category not in _VARIANT_CATEGORIES or not text_lower:
+        return None
+    for var_key, pats in _VARIANT_PATTERNS.items():
+        if var_key == subcategory:
+            continue
+        if any(p.search(text_lower) for p in pats):
+            return var_key
+    return None
+
+
+def _is_commodity(category: str, subcategory: Optional[str], is_loose: bool) -> bool:
+    if is_loose:
+        return True
+    if not CATEGORIES.get(category, {}).get("brands"):
+        return True
+    if category in ("eggs", "chicken", "beef", "muri", "chira", "khoi"):
+        return subcategory is not None or category in ("beef", "muri", "chira", "khoi")
+    return False
+
+
+def build_unique_code(
+    category: Optional[str],
+    subcategory: Optional[str],
+    brand: Optional[str],
+    size_unit: Optional[str],
+    base_unit_qty: Optional[float],
+    is_loose: bool = False,
+    normalized_name: str = "",
+) -> Optional[str]:
+    """Build a deterministic canonical product code for cross-store matching.
+
+    1. Branded staple:          `{brand}:{category}:{sub}:{size_key}`
+    2. Branded flavor/variant:  `{brand}:{category}:{sub}:{variant}:{size_key}`
+    3. Unbranded commodity:     `{commodity|loose}:{category}:{sub}:{size_key}`
+    4. Unbranded packaged:      `unbranded:{category}:{sub}:{name_slug}:{size_key}`
+    """
+    if not category:
+        return None
+    size_key = _format_base_size(base_unit_qty, size_unit)
+    sub_key = subcategory or "std"
+
+    if brand:
+        variant = extract_variant(category, subcategory, normalized_name)
+        if variant:
+            code = f"{brand}:{category}:{sub_key}:{variant}:{size_key}"
+        else:
+            code = f"{brand}:{category}:{sub_key}:{size_key}"
+        if is_loose:
+            code += ":loose"
+        return code
+
+    if _is_commodity(category, subcategory, is_loose):
+        prefix = "loose" if is_loose else "commodity"
+        return f"{prefix}:{category}:{sub_key}:{size_key}"
+
+    tokens = [
+        re.sub(r"[^a-z0-9\u0980-\u09ff]+", "", t)
+        for t in (normalized_name or "").lower().split()
+    ]
+    tokens = sorted({t for t in tokens if len(t) > 1 and t not in _SLUG_NOISE})[:4]
+    slug = "-".join(tokens) or "item"
+    return f"unbranded:{category}:{sub_key}:{slug}:{size_key}"
 
 
 def normalize(raw_name: str) -> NormalizedProduct:
@@ -232,4 +384,7 @@ def normalize(raw_name: str) -> NormalizedProduct:
         size_unit=size_unit,
         base_unit_qty=base_qty,
         is_loose=is_loose,
+        unique_code=build_unique_code(
+            category, subcategory, brand, size_unit, base_qty, is_loose, normalized_name
+        ),
     )

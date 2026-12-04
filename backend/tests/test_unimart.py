@@ -122,3 +122,17 @@ def test_unimart_parse_stock_status():
     listing = scraper._parse_product(prod_none_stock, "cooking_oil")
     assert listing is not None
     assert listing.in_stock is True
+
+
+def test_unimart_rejects_zero_or_negative_discounted_price():
+    # Regression: discount >= price produced 0 or negative prices that won min() across stores.
+    scraper = UnimartScraper()
+    cases = [
+        {"id": 10, "name": "Free Item", "price": 100, "discount": 100, "discount_type": "amount"},
+        {"id": 11, "name": "Negative Item", "price": 100, "discount": 150, "discount_type": "amount"},
+        {"id": 12, "name": "Full Pct Off", "price": 100, "discount": 100, "discount_type": "percent"},
+        {"id": 13, "name": "Zero Base", "price": 0, "discount": 0, "discount_type": "amount"},
+        {"id": 14, "name": "Negative Base", "price": -10, "discount": 0, "discount_type": "amount"},
+    ]
+    for prod in cases:
+        assert scraper._parse_product(prod, "cooking_oil") is None

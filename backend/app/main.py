@@ -3,31 +3,53 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from .api import admin, basket, categories, click, products, search, stores
 from .config import settings
 from .database import dispose, get_session
+from .db_diagnostics import fatal_db_hint, log_db_error
+from .rate_limit import RateLimitMiddleware
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+logger = logging.getLogger(__name__)
 
+_dev_docs = settings().is_dev
 app = FastAPI(
     title="Daam Kemon API",
     description="Grocery price intelligence for Bangladesh",
     version="0.1.0",
+    docs_url="/docs" if _dev_docs else None,
+    redoc_url="/redoc" if _dev_docs else None,
+    openapi_url="/openapi.json" if _dev_docs else None,
 )
 
+
+class _SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        return response
+
+
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings().cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Admin-Key"],
 )
+app.add_middleware(_SecurityHeadersMiddleware)
 
 app.include_router(search.router)
 app.include_router(products.router)
@@ -49,25 +71,36 @@ async def healthz() -> dict[str, str]:
 
 
 @app.get("/healthz/db", tags=["meta"])
-async def healthz_db(session: AsyncSession = Depends(get_session)) -> dict[str, str]:
+async def healthz_db(session: AsyncSession = Depends(get_session)):
     """Lightweight database connectivity check that keeps the pool and DB active."""
-    await session.execute(text("SELECT 1"))
-    return {"status": "ok", "database": "connected"}
+    try:
+        await session.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "connected"}
+    except Exception as exc:  # noqa: BLE001
+        diag = log_db_error(logger, "GET /healthz/db failed", exc)
+        hint = fatal_db_hint(exc)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "error",
+                "database": "unreachable",
+                **({"hint": hint} if hint else {"detail": diag}),
+            },
+        )
 
 
 @app.on_event("startup")
 async def _startup() -> None:
-    import os
     if settings().environment == "production":
-        if os.getenv("ENABLE_SCHEDULER", "true").lower() == "true":
-            logging.info("Starting background scraper scheduler in production environment...")
+        if os.getenv("ENABLE_SCHEDULER", "false").strip().lower() == "true":
+            logger.info("Starting background scraper scheduler in production environment...")
             try:
                 from scrapers.scheduler import start_scheduler_in_background
                 start_scheduler_in_background()
             except Exception:
-                logging.exception("Failed to start scheduler on API startup:")
+                logger.exception("Failed to start scheduler on API startup:")
         else:
-            logging.info("Background scraper scheduler is disabled (ENABLE_SCHEDULER=false)")
+            logger.info("Background scraper scheduler is disabled (ENABLE_SCHEDULER!=true)")
 
 
 @app.on_event("shutdown")

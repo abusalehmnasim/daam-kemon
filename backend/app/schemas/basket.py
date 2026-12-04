@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Annotated, Optional
 
 from pydantic import BaseModel, Field
 
@@ -12,7 +12,7 @@ class BasketItemIn(BaseModel):
     item by typing ("5L oil"), we resolve it to a category-level bucket and
     let the optimizer pick the cheapest qualifying offering per store.
     """
-    product_id: Optional[int] = None
+    product_id: Optional[int] = Field(None, ge=1, le=2_147_483_647)
     query: Optional[str] = Field(None, max_length=200)
     # Bounded + finite: an unbounded/NaN quantity flows into line_total and
     # produces garbage or NaN cart totals.
@@ -23,7 +23,9 @@ class BasketOptimizeRequest(BaseModel):
     # Cap the basket size: each item triggers a DB round-trip, so an unbounded
     # list is a cheap anonymous DoS on the single free-tier worker.
     items: list[BasketItemIn] = Field(max_length=100)
-    stores: Optional[list[str]] = None        # restrict to these stores; default = all active
+    stores: Optional[list[Annotated[str, Field(min_length=1, max_length=32)]]] = Field(
+        None, max_length=10
+    )        # restrict to these stores; default = all active
 
 
 class StoreLineItemOut(BaseModel):

@@ -32,6 +32,7 @@ call so we read a consistent snapshot.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import AsyncIterator
 
@@ -107,11 +108,14 @@ class OthobaScraper(StoreScraper):
             for item in extracted["items"][: self.PER_CATEGORY_CAP]:
                 if item["sku"] in seen:
                     continue
+                price = item["price"]
+                if not isinstance(price, (int, float)) or not math.isfinite(price) or price <= 0:
+                    continue
                 seen.add(item["sku"])
                 yield RawListing(
                     store_product_id=item["sku"],
                     name=item["name"],
-                    price=item["price"],
+                    price=price,
                     original_price=item.get("original_price"),
                     url=item["url"],
                     image_url=None,

@@ -31,7 +31,7 @@ async def _resolve_query_to_products(session: AsyncSession, query: str) -> list[
         low = np.base_unit_qty * 0.95
         high = np.base_unit_qty * 1.05
         stmt = stmt.where(Product.base_unit_qty.between(low, high))
-    res = await session.execute(stmt)
+    res = await session.execute(stmt.limit(100))
     return list(res.scalars().unique().all())
 
 
@@ -59,6 +59,13 @@ async def optimize_basket(
     domain_items: list[BasketItem] = []
     unresolved: list[str] = []
 
+    requested_pids = sorted({it.product_id for it in items_in if it.product_id is not None})
+    pid_map: dict[int, Product] = {}
+    if requested_pids:
+        pid_res = await session.execute(select(Product).where(Product.id.in_(requested_pids)))
+        for prod in pid_res.scalars().unique().all():
+            pid_map[prod.id] = prod
+
     for idx, item in enumerate(items_in):
         # Resolve item -> a set of canonical Products to consider
         products: list[Product] = []
@@ -66,8 +73,7 @@ async def optimize_basket(
         key: str
 
         if item.product_id is not None:
-            res = await session.execute(select(Product).where(Product.id == item.product_id))
-            p = res.scalar_one_or_none()
+            p = pid_map.get(item.product_id)
             if p is None:
                 unresolved.append(item.query or f"product_id={item.product_id}")
                 continue

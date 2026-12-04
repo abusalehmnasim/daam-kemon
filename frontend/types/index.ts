@@ -7,6 +7,7 @@ export interface ProductOut {
   size_value: number | null;
   size_unit: string | null;
   is_loose: boolean;
+  unique_code?: string | null;
 }
 
 export interface StoreOfferingOut {

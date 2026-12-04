@@ -22,22 +22,70 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import math
+import os
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable
+from urllib.parse import urlparse
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import load_only, raiseload
 
 from app.core.matcher import CandidateProduct, match
 from app.core.normalizer import normalize
-from app.database import session_scope
+from app.database import dispose, session_scope
+from app.db_diagnostics import fatal_db_hint, log_db_error, send_alert_webhook
 from app.models import PriceHistory, Product, ScrapeRun, StoreProduct
+from app.security import redact_secrets as _redact_secrets
 
 from . import SCRAPERS
 from .base import RawListing, StoreScraper
 
 logger = logging.getLogger(__name__)
+
+MAX_LISTING_PRICE = 500_000.0
+
+
+@dataclass(frozen=True, slots=True)
+class StoreRunResult:
+    """Outcome summary returned by `run_store` so callers never miss failures."""
+
+    store_name: str
+    status: str
+    scraped: int
+    matched: int
+    error: str | None = None
+
+
+def _is_valid_price(price: float | None) -> bool:
+    return (
+        isinstance(price, (int, float))
+        and not isinstance(price, bool)
+        and math.isfinite(price)
+        and 0 < float(price) <= MAX_LISTING_PRICE
+    )
+
+
+def _sanitize_http_url(
+    url: str | None, *, https_only: bool = False, max_len: int = 1024
+) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    cleaned = url.strip()
+    if not cleaned or len(cleaned) > max_len or any(c.isspace() or ord(c) < 32 for c in cleaned):
+        return None
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError:
+        return None
+    allowed = ("https",) if https_only else ("http", "https")
+    if parsed.scheme.lower() not in allowed:
+        return None
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        return None
+    return cleaned
 
 
 def _to_candidate(p) -> CandidateProduct:
@@ -51,6 +99,7 @@ def _to_candidate(p) -> CandidateProduct:
         size_unit=p.size_unit,
         base_unit_qty=float(p.base_unit_qty) if p.base_unit_qty else None,
         is_loose=p.is_loose,
+        unique_code=getattr(p, "barcode", None),
     )
 
 
@@ -91,6 +140,7 @@ async def _get_or_create_product(
                     Product.id, Product.normalized_name, Product.brand,
                     Product.category, Product.subcategory, Product.size_value,
                     Product.size_unit, Product.base_unit_qty, Product.is_loose,
+                    Product.barcode,
                 ),
                 raiseload(Product.store_listings),
             )
@@ -112,7 +162,26 @@ async def _get_or_create_product(
             .where(Product.id == result.product_id)
             .options(raiseload(Product.store_listings))
         )
-        return res.scalar_one(), result.confidence, result.method
+        matched_prod = res.scalar_one()
+        if np.unique_code and not getattr(matched_prod, "barcode", None):
+            matched_prod.barcode = np.unique_code
+        return matched_prod, result.confidence, result.method
+
+    # Unbranded commodity/loose or exact unique_code match across unit notations
+    # (e.g. "Deshi Onion 1kg" vs "Deshi Peyaj 1000gm" -> "commodity:onion:deshi:1000g").
+    if np.unique_code:
+        code_cand = next((c for c in candidates if c.unique_code == np.unique_code), None)
+        if code_cand is not None:
+            res = await session.execute(
+                select(Product)
+                .where(Product.id == code_cand.id)
+                .options(raiseload(Product.store_listings))
+            )
+            matched_prod = res.scalar_one()
+            if not getattr(matched_prod, "barcode", None):
+                matched_prod.barcode = np.unique_code
+            same_unit = code_cand.size_unit == np.size_unit
+            return matched_prod, (1.0 if same_unit else 0.85), ("exact" if same_unit else "brand")
 
     # Build a sensible canonical name. We want it readable, not the raw scrape.
     parts = []
@@ -163,6 +232,7 @@ async def _get_or_create_product(
         size_unit=np.size_unit,
         base_unit_qty=np.base_unit_qty,
         is_loose=np.is_loose,
+        barcode=np.unique_code,
     )
     session.add(product)
     await session.flush()
@@ -219,6 +289,10 @@ async def _upsert_store_product(session, scraper: StoreScraper, listing: RawList
     existing.in_stock = listing.in_stock
     existing.last_seen_at = now
     existing.store_product_name = listing.name
+    if listing.url:
+        existing.store_product_url = listing.url
+    if listing.image_url is not None:
+        existing.image_url = listing.image_url
     existing.is_sponsored = bool((listing.raw or {}).get("sponsored", False))
     if product_id is not None:
         existing.product_id = product_id
@@ -231,13 +305,19 @@ async def _upsert_store_product(session, scraper: StoreScraper, listing: RawList
     return price_changed
 
 
-async def run_store(scraper_cls, categories: list[str] | None) -> None:
+async def run_store(scraper_cls, categories: list[str] | None) -> StoreRunResult:
     scraper = scraper_cls()
-    async with session_scope() as session:
-        run = ScrapeRun(store_name=scraper.store_name, status="running")
-        session.add(run)
-        await session.flush()
-        run_id = run.id
+    try:
+        async with session_scope() as session:
+            run = ScrapeRun(store_name=scraper.store_name, status="running")
+            session.add(run)
+            await session.flush()
+            run_id = run.id
+    except Exception as db_exc:  # noqa: BLE001
+        diag = log_db_error(
+            logger, f"[{scraper.store_name}] failed to create scrape_run in DB", db_exc
+        )
+        return StoreRunResult(scraper.store_name, "failed", 0, 0, diag)
 
     scraped = 0
     matched = 0
@@ -251,6 +331,19 @@ async def run_store(scraper_cls, categories: list[str] | None) -> None:
             candidate_cache: dict[str, list[CandidateProduct]] = {}
             async for listing in scraper.run(categories=categories):
                 scraped += 1
+                if not _is_valid_price(listing.price):
+                    logger.warning(
+                        "[%s] skipping %r: invalid price %r",
+                        scraper.store_name, listing.store_product_id, listing.price,
+                    )
+                    continue
+                if not _is_valid_price(listing.original_price) or (
+                    listing.original_price is not None and listing.original_price <= listing.price
+                ):
+                    listing.original_price = None
+                listing.url = _sanitize_http_url(listing.url, https_only=False)
+                listing.image_url = _sanitize_http_url(listing.image_url, https_only=True)
+
                 np = normalize(listing.name)
                 # If the scraper observed a category hint and the normalizer
                 # couldn't figure it out from the name alone, trust the hint.
@@ -298,23 +391,49 @@ async def run_store(scraper_cls, categories: list[str] | None) -> None:
                 if scraped % 50 == 0:
                     await session.commit()
 
-        status = "success"
+        if scraped == 0:
+            status = "failed"
+            error = "Scraper returned 0 listings (possible site redesign or anti-bot block)"
+            logger.error("[%s] %s", scraper.store_name, error)
+        else:
+            status = "success"
     except Exception as exc:  # noqa: BLE001
-        logger.exception("[%s] run failed: %s", scraper.store_name, exc)
+        hint = fatal_db_hint(exc)
+        error = log_db_error(logger, f"[{scraper.store_name}] run failed", exc)
+        if not hint:
+            logger.exception("[%s] run failed stack trace:", scraper.store_name)
         status = "failed"
-        error = str(exc)
 
-    # Update the run record
-    async with session_scope() as session:
-        res = await session.execute(select(ScrapeRun).where(ScrapeRun.id == run_id))
-        run = res.scalar_one()
-        run.finished_at = datetime.now(timezone.utc)
-        run.status = "partial" if (status == "success" and scraped > 0 and matched < scraped) else status
-        run.items_scraped = scraped
-        run.items_matched = matched
-        run.error = error
+    final_status = "partial" if (status == "success" and scraped > 0 and matched < scraped) else status
+    clean_error = _redact_secrets(error) if error else None
 
-    logger.info("[%s] done: scraped=%d matched=%d status=%s", scraper.store_name, scraped, matched, status)
+    # Update the run record (guard DB outages so callers still get StoreRunResult).
+    try:
+        async with session_scope() as session:
+            res = await session.execute(select(ScrapeRun).where(ScrapeRun.id == run_id))
+            run = res.scalar_one()
+            run.finished_at = datetime.now(timezone.utc)
+            run.status = final_status
+            run.items_scraped = scraped
+            run.items_matched = matched
+            run.error = clean_error
+    except Exception as db_exc:  # noqa: BLE001
+        db_diag = log_db_error(
+            logger, f"[{scraper.store_name}] failed to persist final scrape_run status", db_exc
+        )
+        final_status = "failed"
+        clean_error = _redact_secrets(f"{clean_error} | {db_diag}" if clean_error else db_diag)
+
+    log_fn = logger.error if final_status == "failed" else logger.info
+    log_fn(
+        "[%s] done: scraped=%d matched=%d status=%s%s",
+        scraper.store_name,
+        scraped,
+        matched,
+        final_status,
+        f" error={clean_error}" if clean_error else "",
+    )
+    return StoreRunResult(scraper.store_name, final_status, scraped, matched, clean_error)
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -323,6 +442,38 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--categories", nargs="*", default=None,
                    help="Optional category filter; defaults to all categories the store supports")
     return p.parse_args(argv)
+
+
+async def _preflight_db_check() -> str | None:
+    """Verify database connectivity before launching Playwright across stores."""
+    try:
+        async with session_scope() as session:
+            await session.execute(text("SELECT 1"))
+        return None
+    except Exception as exc:  # noqa: BLE001
+        return log_db_error(logger, "Scraper pre-flight DB check failed", exc)
+
+
+def _write_step_summary(results: list[StoreRunResult], preflight_err: str | None = None) -> None:
+    """Write a concise Markdown run summary to $GITHUB_STEP_SUMMARY when running in Actions."""
+    summary_path = os.getenv("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        return
+    lines = ["## Daam Kemon Scraper Run\n"]
+    if preflight_err:
+        lines.append(f"**ABORTED (Database unreachable):** `{preflight_err}`\n")
+    else:
+        lines.append("| Store | Status | Scraped | Matched | Error |")
+        lines.append("| --- | --- | ---: | ---: | --- |")
+        for r in results:
+            err = (r.error or "").replace("|", "\\|").replace("\n", " ")[:180]
+            lines.append(f"| {r.store_name} | `{r.status}` | {r.scraped} | {r.matched} | {err} |")
+        lines.append("")
+    try:
+        with open(summary_path, "a", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+    except OSError as exc:
+        logger.warning("Could not write GITHUB_STEP_SUMMARY: %s", exc)
 
 
 async def main_async(args: argparse.Namespace) -> int:
@@ -335,14 +486,50 @@ async def main_async(args: argparse.Namespace) -> int:
             return 2
         targets = [SCRAPERS[args.store]]
 
-    rc = 0
-    for cls in targets:
-        try:
-            await run_store(cls, args.categories)
-        except Exception as exc:  # noqa: BLE001
-            logger.error("Store %s failed at top level: %s", cls.__name__, exc)
-            rc = 1
-    return rc
+    results: list[StoreRunResult] = []
+    try:
+        preflight_err = await _preflight_db_check()
+        if preflight_err:
+            _write_step_summary(results, preflight_err=preflight_err)
+            await send_alert_webhook(
+                "Daam Kemon scraper aborted: database unreachable",
+                preflight_err,
+            )
+            return 2
+
+        for cls in targets:
+            try:
+                results.append(await run_store(cls, args.categories))
+            except Exception as exc:  # noqa: BLE001
+                store_name = getattr(cls, "store_name", cls.__name__)
+                diag = log_db_error(logger, f"[{store_name}] crashed at top level", exc)
+                logger.exception("[%s] top-level crash:", store_name)
+                results.append(StoreRunResult(store_name, "failed", 0, 0, diag))
+
+        failed = [r for r in results if r.status == "failed"]
+        healthy = len(results) - len(failed)
+        summary_log = logger.error if failed else logger.info
+        summary_log(
+            "Scrape run summary: %d/%d stores succeeded/partial, %d failed",
+            healthy,
+            len(results),
+            len(failed),
+        )
+        _write_step_summary(results)
+
+        if failed:
+            details = "\n".join(
+                f"- {r.store_name}: scraped={r.scraped}, error={r.error or 'failed'}"
+                for r in failed
+            )
+            await send_alert_webhook(
+                f"Daam Kemon scrape failed for {len(failed)}/{len(results)} store(s)",
+                details,
+            )
+            return 1
+        return 0
+    finally:
+        await dispose()
 
 
 def main(argv: list[str] | None = None) -> int:

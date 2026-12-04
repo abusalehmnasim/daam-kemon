@@ -1,5 +1,10 @@
-"""Tests for the stale-cleanup safety guard."""
+"""Tests for the stale-cleanup safety guard, startup scheduler default, and DB health errors."""
 
+from fastapi.testclient import TestClient
+
+import scrapers.scheduler as scheduler_mod
+from app.database import get_session
+from app.main import _startup, app
 from scrapers.scheduler import _stores_safe_to_prune
 
 
@@ -13,3 +18,36 @@ def test_no_healthy_stores_prunes_nothing():
     # If every store scraped 0, prune nothing — never wipe the whole catalog.
     assert _stores_safe_to_prune({"shwapno": 0, "othoba": 0}) == set()
     assert _stores_safe_to_prune({}) == set()
+
+
+async def test_startup_disables_scheduler_by_default(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("ENABLE_SCHEDULER", raising=False)
+    called = 0
+
+    def _boom():
+        nonlocal called
+        called += 1
+        return None
+
+    monkeypatch.setattr(scheduler_mod, "start_scheduler_in_background", _boom)
+    await _startup()
+    assert called == 0
+
+
+def test_healthz_db_returns_503_with_paused_hint_on_db_error():
+    class _BrokenSession:
+        async def execute(self, *args, **kwargs):
+            raise RuntimeError("(ENOTFOUND) tenant/user postgres.abc not found")
+
+    app.dependency_overrides[get_session] = lambda: _BrokenSession()
+    try:
+        res = TestClient(app).get("/healthz/db")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert res.status_code == 503
+    body = res.json()
+    assert body["status"] == "error"
+    assert body["database"] == "unreachable"
+    assert "PROJECT IS PAUSED" in body["hint"]

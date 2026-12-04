@@ -21,6 +21,12 @@ RUN python -m playwright install chromium
 
 COPY . .
 
+RUN useradd --create-home --uid 10001 appuser \
+    && chmod -R a+rX /ms-playwright \
+    && chown -R appuser:appuser /app
+
+USER appuser
+
 EXPOSE 8000
 # Start the web server directly. Migrations must NOT run here: this command runs
 # on every cold-start wake (not just on deploy), and concurrent wakes would each

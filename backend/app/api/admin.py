@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..database import get_session
 from ..models import ScrapeRun, StoreProduct
-from ..security import require_admin
+from ..security import redact_secrets, require_admin
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -57,7 +57,7 @@ async def list_scrape_runs(
             items_matched=r.items_matched,
             started_at=r.started_at,
             finished_at=r.finished_at,
-            error=r.error,
+            error=redact_secrets(r.error) if r.error else None,
             duration_seconds=dur,
         ))
     return out

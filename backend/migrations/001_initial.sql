@@ -30,6 +30,7 @@ CREATE INDEX IF NOT EXISTS products_normalized_name_trgm ON products USING gin (
 CREATE INDEX IF NOT EXISTS products_name_trgm            ON products USING gin (name gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS products_category_idx         ON products (category, subcategory);
 CREATE INDEX IF NOT EXISTS products_brand_idx            ON products (brand);
+CREATE INDEX IF NOT EXISTS products_barcode_idx          ON products (barcode);
 CREATE UNIQUE INDEX IF NOT EXISTS products_dedupe_key
     ON products (category, COALESCE(subcategory,''), COALESCE(brand,''), COALESCE(size_unit,''), COALESCE(size_value, 0), is_loose);
 
@@ -43,7 +44,7 @@ CREATE TABLE IF NOT EXISTS store_products (
     store_product_name  TEXT        NOT NULL,
     store_product_url   TEXT,
     image_url           TEXT,
-    price               NUMERIC(10,2) NOT NULL,
+    price               NUMERIC(10,2) NOT NULL CHECK (price > 0),
     original_price      NUMERIC(10,2),
     currency            TEXT        NOT NULL DEFAULT 'BDT',
     in_stock            BOOLEAN     NOT NULL DEFAULT TRUE,
@@ -64,7 +65,7 @@ CREATE INDEX IF NOT EXISTS store_products_name_trgm       ON store_products USIN
 CREATE TABLE IF NOT EXISTS price_history (
     id                BIGSERIAL PRIMARY KEY,
     store_product_id  BIGINT NOT NULL REFERENCES store_products(id) ON DELETE CASCADE,
-    price             NUMERIC(10,2) NOT NULL,
+    price             NUMERIC(10,2) NOT NULL CHECK (price > 0),
     in_stock          BOOLEAN NOT NULL,
     observed_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -121,6 +122,23 @@ ALTER TABLE store_products ADD COLUMN IF NOT EXISTS is_sponsored BOOLEAN NOT NUL
 UPDATE store_products
 SET is_sponsored = COALESCE((raw->>'sponsored')::boolean, FALSE)
 WHERE is_sponsored IS DISTINCT FROM COALESCE((raw->>'sponsored')::boolean, FALSE);
+
+-- Enforce positive prices on all new writes without failing on or rewriting legacy rows.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'store_products_price_positive'
+    ) THEN
+        ALTER TABLE store_products
+            ADD CONSTRAINT store_products_price_positive CHECK (price > 0) NOT VALID;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'price_history_price_positive'
+    ) THEN
+        ALTER TABLE price_history
+            ADD CONSTRAINT price_history_price_positive CHECK (price > 0) NOT VALID;
+    END IF;
+END $$;
 
 -- Row Level Security: the app never uses Supabase's auto-generated Data API
 -- (PostgREST) — the backend connects directly as the table owner, which RLS
