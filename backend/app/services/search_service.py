@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.categories import CATEGORIES, find_brand, find_category_by_exact_name
 from ..core.normalizer import NormalizedProduct, build_unique_code, normalize
+from ..core.price_guard import filter_marketplace_outliers
 from ..models import Product, Store, StoreProduct
 from ..schemas.product import ProductGroupOut, ProductOut, StoreOfferingOut
 from ..schemas.search import AggregatedGroup, AggregatedOffering
@@ -81,6 +82,12 @@ def product_unique_code(product: Product) -> str | None:
 
 async def _build_group(session: AsyncSession, product: Product, store_display: dict[str, str]) -> ProductGroupOut:
     offerings = [_build_offering(sp, store_display.get(sp.store_name, sp.store_name)) for sp in product.store_listings]
+    offerings = filter_marketplace_outliers(
+        offerings,
+        get_store=lambda o: o.store_name,
+        get_price=lambda o: o.price,
+        get_in_stock=lambda o: o.in_stock,
+    )
     in_stock = [o for o in offerings if o.in_stock]
     cheapest = min(in_stock, key=lambda o: o.price) if in_stock else None
     return ProductGroupOut(
@@ -266,6 +273,14 @@ def _aggregate_groups(canonical: list[ProductGroupOut], target_qty: float | None
 
     out: list[AggregatedGroup] = []
     for bucket in buckets.values():
+        bucket.offerings = filter_marketplace_outliers(
+            bucket.offerings,
+            get_store=lambda o: o.store_name,
+            get_price=lambda o: o.price,
+            get_in_stock=lambda o: o.in_stock,
+        )
+        if not bucket.offerings:
+            continue
         # Sort offerings: in-stock first, then by price ascending. Cheapest is the
         # first in-stock row.
         bucket.offerings.sort(key=lambda o: (not o.in_stock, o.price))

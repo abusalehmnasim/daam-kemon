@@ -240,3 +240,53 @@ async def test_aggregated_search_normalizes_query_once(monkeypatch):
     ])
     await aggregated_search(session, "5L oil")
     assert calls == 1
+
+
+def test_marketplace_bait_price_outlier_is_filtered_when_supermarkets_agree():
+    def _group(pid: int, store: str, display: str, price: float) -> ProductGroupOut:
+        return ProductGroupOut(
+            product=ProductOut(
+                id=pid,
+                name="Soybean Oil 5L",
+                brand=store,
+                category="cooking_oil",
+                subcategory="soybean",
+                size_value=5.0,
+                size_unit="L",
+                is_loose=False,
+            ),
+            offerings=[
+                StoreOfferingOut(
+                    store_product_id=pid * 10,
+                    store_name=store,
+                    store_display_name=display,
+                    name=f"Soybean Oil 5L ({display})",
+                    price=price,
+                    in_stock=True,
+                )
+            ],
+            cheapest_price=price,
+            cheapest_store=display,
+        )
+
+    # Curated supermarkets price 5L oil at ~900; a 25 BDT Daraz bait listing is filtered.
+    bait_groups = [
+        _group(1, "chaldal", "Chaldal", 890.0),
+        _group(2, "shwapno", "Shwapno", 910.0),
+        _group(3, "daraz", "Daraz", 25.0),
+    ]
+    res = _aggregate_groups(bait_groups)
+    assert len(res) == 1
+    assert [o.store_name for o in res[0].offerings] == ["chaldal", "shwapno"]
+    assert res[0].cheapest_price == 890.0
+    assert res[0].cheapest_store == "Chaldal"
+
+    # A legitimate Daraz discount (860 >= 40% of 900) stays and wins Cheapest fairly.
+    fair_groups = [
+        _group(1, "chaldal", "Chaldal", 890.0),
+        _group(2, "shwapno", "Shwapno", 910.0),
+        _group(4, "daraz", "Daraz", 860.0),
+    ]
+    res_fair = _aggregate_groups(fair_groups)
+    assert res_fair[0].cheapest_price == 860.0
+    assert res_fair[0].cheapest_store == "Daraz"

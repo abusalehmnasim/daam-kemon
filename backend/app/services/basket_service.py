@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.basket_optimizer import BasketItem, Offering, optimize
 from ..core.normalizer import normalize
+from ..core.price_guard import filter_marketplace_outliers
 from ..models import Product, Store
 from ..schemas.basket import (
     BasketItemIn,
@@ -155,6 +156,12 @@ async def optimize_basket(
                     in_stock=sp.in_stock,
                     confidence=float(sp.match_confidence) if sp.match_confidence else 1.0,
                 ))
+        offerings = filter_marketplace_outliers(
+            offerings,
+            get_store=lambda o: o.store,
+            get_price=lambda o: o.unit_price,
+            get_in_stock=lambda o: o.in_stock,
+        )
         if not offerings:
             unresolved.append(label)
             continue
