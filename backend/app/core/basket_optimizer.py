@@ -146,6 +146,81 @@ def _plan_for_stores(
     return list(plans.values())
 
 
+def _build_split_bucket(
+    subset: tuple[str, ...],
+    assignment: dict[str, ItemPlan],
+    fee_table: dict[str, dict],
+) -> tuple[dict[str, StorePlan], float]:
+    bucket: dict[str, StorePlan] = {s: StorePlan(store=s) for s in subset}
+    for ip in assignment.values():
+        bucket[ip.store].items.append(ip)
+    bucket = {s: p for s, p in bucket.items() if p.items}
+    for p in bucket.values():
+        p.delivery_fee = _delivery_fee(p.store, p.items_subtotal, fee_table)
+    return bucket, sum(p.total for p in bucket.values())
+
+
+def _refine_for_tiered_delivery(
+    subset: tuple[str, ...],
+    plans: list[StorePlan],
+    cheapest_for_item: dict[str, ItemPlan],
+    initial_bucket: dict[str, StorePlan],
+    initial_total: float,
+    fee_table: dict[str, dict],
+) -> tuple[dict[str, StorePlan], float]:
+    """Check whether moving near-tie items onto a tiered-fee store unlocks
+    cheaper/free delivery and reduces total subset cost (incl. delivery)."""
+    if len(subset) < 2:
+        return initial_bucket, initial_total
+
+    plan_item_lookup: dict[tuple[str, str], ItemPlan] = {
+        (p.store, ip.item_key): ip for p in plans for ip in p.items
+    }
+    best_bucket = initial_bucket
+    best_total = initial_total
+
+    for target_store in subset:
+        tiers = fee_table.get(target_store, {}).get("tiers")
+        if not tiers:
+            continue
+        cur_sub = initial_bucket[target_store].items_subtotal if target_store in initial_bucket else 0.0
+        cur_fee = _delivery_fee(target_store, cur_sub, fee_table)
+
+        for tier in tiers:
+            tier_min = float(tier["min"])
+            tier_fee = float(tier["fee"])
+            if tier_min <= cur_sub or tier_fee >= cur_fee:
+                continue
+
+            movable: list[tuple[float, str, ItemPlan]] = []
+            for item_key, cur_ip in cheapest_for_item.items():
+                if cur_ip.store == target_store:
+                    continue
+                cand_ip = plan_item_lookup.get((target_store, item_key))
+                if cand_ip is None:
+                    continue
+                extra = cand_ip.line_total - cur_ip.line_total
+                ratio = extra / max(cand_ip.line_total, 0.01)
+                movable.append((ratio, item_key, cand_ip))
+
+            movable.sort(key=lambda t: t[0])
+            trial_assignment = dict(cheapest_for_item)
+            running_sub = cur_sub
+            for _, item_key, cand_ip in movable:
+                trial_assignment[item_key] = cand_ip
+                running_sub += cand_ip.line_total
+                if running_sub >= tier_min:
+                    break
+
+            if running_sub < tier_min:
+                continue
+            trial_bucket, trial_total = _build_split_bucket(subset, trial_assignment, fee_table)
+            if trial_total < best_total:
+                best_bucket, best_total = trial_bucket, trial_total
+
+    return best_bucket, best_total
+
+
 def optimize(
     items: list[BasketItem],
     stores: list[str],
@@ -199,16 +274,12 @@ def optimize(
                     if cur is None or ip.unit_price < cur.unit_price:
                         cheapest_for_item[ip.item_key] = ip
 
-            # Re-bucket by store and recompute delivery
-            bucket: dict[str, StorePlan] = {s: StorePlan(store=s) for s in subset}
-            for ip in cheapest_for_item.values():
-                bucket[ip.store].items.append(ip)
-            # Drop stores that ended up with no items (no delivery, no plan)
-            bucket = {s: p for s, p in bucket.items() if p.items}
-            for p in bucket.values():
-                p.delivery_fee = _delivery_fee(p.store, p.items_subtotal, fee_table)
-
-            subset_total = sum(p.total for p in bucket.values())
+            # Re-bucket by store and recompute delivery, then refine if moving
+            # near-tie items onto a tiered-fee store unlocks a cheaper tier.
+            bucket, subset_total = _build_split_bucket(subset, cheapest_for_item, fee_table)
+            bucket, subset_total = _refine_for_tiered_delivery(
+                subset, plans, cheapest_for_item, bucket, subset_total, fee_table
+            )
             if subset_total < best_split_total:
                 best_split_total = subset_total
                 best_split = list(bucket.values())

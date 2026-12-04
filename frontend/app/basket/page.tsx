@@ -310,17 +310,34 @@ export default function BasketPage() {
           <div className="rounded-3xl border border-save/50 bg-gradient-to-r from-save/20 via-save/10 to-transparent p-6 shadow-xl backdrop-blur-2xl">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
               <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-save px-3 py-1 text-xs font-black text-white shadow-sm">
-                  ⚡ Smart Split Recommendation
-                </span>
-                <h2 className="mt-3 font-display text-2xl font-black tracking-tight text-white sm:text-3xl">
-                  Save <span className="text-save-bright">{fmt(result.split_savings)}</span> by
-                  splitting between {result.split.length} stores!
-                </h2>
-                <p className="mt-1 text-xs text-white/60">
-                  Even after paying multiple delivery fees, this split order is cheaper than any
-                  single supermarket.
-                </p>
+                {result.single_store_incomplete || result.split_savings <= 0 ? (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-save px-3 py-1 text-xs font-black text-white shadow-sm">
+                      ⚡ Full-Basket Split
+                    </span>
+                    <h2 className="mt-3 font-display text-2xl font-black tracking-tight text-white sm:text-3xl">
+                      Split across {result.split.length} stores to get every item
+                    </h2>
+                    <p className="mt-1 text-xs text-white/60">
+                      No single supermarket currently stocks your entire list — this is the cheapest
+                      combination that fulfills all items.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-save px-3 py-1 text-xs font-black text-white shadow-sm">
+                      ⚡ Smart Split Recommendation
+                    </span>
+                    <h2 className="mt-3 font-display text-2xl font-black tracking-tight text-white sm:text-3xl">
+                      Save <span className="text-save-bright">{fmt(result.split_savings)}</span> by
+                      splitting between {result.split.length} stores!
+                    </h2>
+                    <p className="mt-1 text-xs text-white/60">
+                      Even after paying multiple delivery fees, this split order is cheaper than any
+                      single supermarket.
+                    </p>
+                  </>
+                )}
               </div>
             </div>
           </div>

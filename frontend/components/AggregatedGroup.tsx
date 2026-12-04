@@ -77,7 +77,8 @@ export function AggregatedGroupCard({ group }: { group: AggregatedGroup }) {
 
   const handleAdd = (off: AggregatedOffering) => {
     addToBasket({
-      query: group.display_name,
+      productId: off.product_id ?? undefined,
+      query: off.product_id == null ? group.display_name : undefined,
       label: `${off.brand ? off.brand + " · " : ""}${group.display_name}`,
       quantity: 1,
     });

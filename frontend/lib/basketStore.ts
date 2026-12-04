@@ -12,6 +12,26 @@ export interface BasketEntry {
   quantity: number;
 }
 
+function clampQty(qty: number): number {
+  if (!Number.isFinite(qty) || qty < 1) return 1;
+  return Math.min(1000, Math.floor(qty));
+}
+
+function upsertEntry(cur: BasketEntry[], entry: Omit<BasketEntry, "id">): void {
+  const qty = clampQty(entry.quantity);
+  const normQuery = entry.query?.trim().toLowerCase();
+  const existing = cur.find((e) => {
+    if (entry.productId != null) return e.productId === entry.productId;
+    return e.productId == null && !!normQuery && e.query?.trim().toLowerCase() === normQuery;
+  });
+  if (existing) {
+    existing.quantity = Math.min(1000, existing.quantity + qty);
+    return;
+  }
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  cur.push({ ...entry, quantity: qty, id });
+}
+
 export function load(): BasketEntry[] {
   if (typeof window === "undefined") return [];
   try {
@@ -31,7 +51,7 @@ export function load(): BasketEntry[] {
         productId: typeof e.productId === "number" ? e.productId : undefined,
         query: typeof e.query === "string" ? e.query : undefined,
         label: typeof e.label === "string" ? e.label : ((e.query as string) ?? "item"),
-        quantity: typeof e.quantity === "number" && e.quantity > 0 ? e.quantity : 1,
+        quantity: typeof e.quantity === "number" ? clampQty(e.quantity) : 1,
       }));
   } catch {
     return [];
@@ -46,8 +66,7 @@ export function save(entries: BasketEntry[]) {
 
 export function add(entry: Omit<BasketEntry, "id">): BasketEntry[] {
   const cur = load();
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  cur.push({ ...entry, id });
+  upsertEntry(cur, entry);
   save(cur);
   return cur;
 }
@@ -55,8 +74,7 @@ export function add(entry: Omit<BasketEntry, "id">): BasketEntry[] {
 export function addMultiple(entries: Omit<BasketEntry, "id">[]): BasketEntry[] {
   const cur = load();
   for (const e of entries) {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    cur.push({ ...e, id });
+    upsertEntry(cur, e);
   }
   save(cur);
   return cur;
@@ -69,7 +87,8 @@ export function remove(id: string): BasketEntry[] {
 }
 
 export function setQuantity(id: string, quantity: number): BasketEntry[] {
-  const cur = load().map((e) => (e.id === id ? { ...e, quantity } : e));
+  const qty = clampQty(quantity);
+  const cur = load().map((e) => (e.id === id ? { ...e, quantity: qty } : e));
   save(cur);
   return cur;
 }

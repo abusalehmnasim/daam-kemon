@@ -152,6 +152,13 @@ def test_basket_optimize_bounds_inputs(client):
         ).status_code
         == 422
     )
+    # fractional quantity => 422 (must be integer count)
+    assert (
+        client.post(
+            "/basket/optimize", json={"items": [{"query": "oil", "quantity": 0.5}]}
+        ).status_code
+        == 422
+    )
 
 
 def test_click_same_host_guard():

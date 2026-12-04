@@ -198,6 +198,7 @@ async def optimize_basket(
 
     return BasketOptimizeResponse(
         single_store=to_plan_out(result.single_store) if result.single_store else None,
+        single_store_incomplete=bool(result.single_store and result.single_store.missing_items),
         split=[to_plan_out(p) for p in result.split],
         split_savings=round(result.split_savings, 2),
         all_single_store=[to_plan_out(p) for p in result.all_single_store],

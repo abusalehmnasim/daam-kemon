@@ -14,9 +14,8 @@ class BasketItemIn(BaseModel):
     """
     product_id: Optional[int] = Field(None, ge=1, le=2_147_483_647)
     query: Optional[str] = Field(None, max_length=200)
-    # Bounded + finite: an unbounded/NaN quantity flows into line_total and
-    # produces garbage or NaN cart totals.
-    quantity: float = Field(1, gt=0, le=1000, allow_inf_nan=False)
+    # Packaged grocery units are integer counts in 1..1000.
+    quantity: int = Field(1, ge=1, le=1000)
 
 
 class BasketOptimizeRequest(BaseModel):
@@ -49,6 +48,7 @@ class StorePlanOut(BaseModel):
 
 class BasketOptimizeResponse(BaseModel):
     single_store: Optional[StorePlanOut]
+    single_store_incomplete: bool = False
     split: list[StorePlanOut] = Field(default_factory=list)
     split_savings: float = 0.0
     all_single_store: list[StorePlanOut] = Field(default_factory=list)
