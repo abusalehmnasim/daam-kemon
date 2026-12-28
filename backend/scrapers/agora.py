@@ -150,6 +150,18 @@ class AgoraScraper(StoreScraper):
         return [html[starts[i]:starts[i + 1]] for i in range(len(starts) - 1)]
 
     @staticmethod
+    def _clean_image_url(url: str | None) -> str | None:
+        if not url:
+            return None
+        cleaned = url.strip()
+        if not cleaned:
+            return None
+        lower = cleaned.lower()
+        if any(m in lower for m in ("default_img", "placeholder", "no-image", "no_image")):
+            return None
+        return cleaned
+
+    @staticmethod
     def _extract_card(card_html: str) -> dict | None:
         prod_id = _PROD_ID_RE.search(card_html)
         title = _TITLE_RE.search(card_html)
@@ -165,7 +177,7 @@ class AgoraScraper(StoreScraper):
             "subtexts": subtexts,
             "price": price.group(1),
             "url": url.group(1) if url else None,
-            "image": img.group(1) if img else None,
+            "image": AgoraScraper._clean_image_url(img.group(1)) if img else None,
         }
 
     async def _fetch_cards(self, slug: str) -> list[dict]:
@@ -299,7 +311,7 @@ class AgoraScraper(StoreScraper):
                 price=price,
                 original_price=original_price,
                 url=url,
-                image_url=item.get("image"),
+                image_url=self._clean_image_url(item.get("image")),
                 in_stock=True,
                 category_hint=category,
                 raw=item,

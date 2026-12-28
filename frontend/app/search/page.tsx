@@ -1,7 +1,7 @@
 "use client";
 
-import { SearchBar } from "@/components/SearchBar";
 import { AggregatedGroupCard } from "@/components/AggregatedGroup";
+import { SearchBar } from "@/components/SearchBar";
 import { api } from "@/lib/api";
 import type { CategoryGroupOut, CategoryOut, SearchResponse } from "@/types";
 import Link from "next/link";
@@ -69,21 +69,23 @@ function SearchInner() {
 
   return (
     <div className="space-y-6">
-      {/* Search Header Container */}
-      <div className="rounded-3xl border border-white/10 bg-gradient-to-b from-white/10 to-white/5 p-5 backdrop-blur-2xl shadow-xl">
+      {/* Search Header */}
+      <div className="rounded-2xl border border-line bg-card p-4 shadow-soft sm:p-5">
         <SearchBar initial={q} />
 
-        <div className="mt-4">
-          <ActiveFilters
-            q={q}
-            category={activeCategory}
-            subcategoryKey={subcategoryKey}
-            buildHref={buildHref}
-          />
-        </div>
+        {(activeCategory || subcategoryKey) && (
+          <div className="mt-3">
+            <ActiveFilters
+              q={q}
+              category={activeCategory}
+              subcategoryKey={subcategoryKey}
+              buildHref={buildHref}
+            />
+          </div>
+        )}
 
         {activeCategory && activeCategory.subcategories.length > 0 && (
-          <div className="mt-4 border-t border-white/10 pt-4">
+          <div className="mt-3 border-t border-line pt-3">
             <SubcategoryStrip
               category={activeCategory}
               activeKey={subcategoryKey}
@@ -93,42 +95,34 @@ function SearchInner() {
         )}
       </div>
 
-      {data && (
-        <div className="flex items-center justify-between text-xs text-white/60">
+      {data && !loading && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted sm:text-sm">
           <div>
-            Showing <strong className="text-white">{data.total_groups}</strong>{" "}
+            Showing <strong className="text-ink">{data.total_groups}</strong>{" "}
             {data.total_groups === 1 ? "product group" : "product groups"}
             {q ? <> for &ldquo;{q}&rdquo;</> : null}
           </div>
-          <span className="rounded-full bg-save px-2.5 py-0.5 text-xs font-black text-white shadow-xs">
-            Sorted Cheapest First
+          <span className="rounded-full bg-save-weak px-2.5 py-0.5 text-xs font-semibold text-save-dark">
+            Sorted cheapest first
           </span>
         </div>
       )}
 
       {loading && (
         <div className="space-y-4">
-          <div className="flex items-center gap-2 text-xs font-bold text-white/60">
-            <span className="h-2 w-2 rounded-full bg-orange-400 animate-ping" />
-            <span>Comparing across 5 supermarkets live…</span>
-          </div>
+          <p className="text-xs font-medium text-muted">Comparing across 5 supermarkets live…</p>
           <div className="grid gap-4">
             {Array.from({ length: 3 }).map((_, i) => (
-              <div
-                key={i}
-                className="h-44 animate-pulse rounded-3xl border border-white/10 bg-white/5"
-              />
+              <div key={i} className="h-48 animate-pulse rounded-2xl border border-line bg-card" />
             ))}
           </div>
         </div>
       )}
 
       {error && (
-        <div className="space-y-3 rounded-3xl border border-error/40 bg-black/40 p-6 text-sm text-white/70 backdrop-blur-xl">
-          <div className="flex items-center gap-2 text-error">
-            <p className="font-bold text-white">Search failed</p>
-          </div>
-          <p className="text-xs text-white/50">
+        <div className="space-y-3 rounded-2xl border border-error/30 bg-error-weak p-5 text-sm text-ink">
+          <p className="font-bold text-error">Search failed</p>
+          <p className="text-xs text-muted">
             {error.includes("timed out")
               ? "The search server is waking up. Please give it a few seconds and try again."
               : "Unable to complete search. Please retry."}
@@ -136,7 +130,7 @@ function SearchInner() {
           <button
             type="button"
             onClick={() => setRetryKey((k) => k + 1)}
-            className="rounded-full bg-white px-5 py-2 text-xs font-black text-black shadow-lg hover:bg-orange-100"
+            className="rounded-xl bg-ink px-4 py-2 text-xs font-bold text-white hover:bg-brand"
           >
             Retry Search
           </button>
@@ -152,19 +146,18 @@ function SearchInner() {
         ))}
 
         {data && data.groups.length === 0 && !loading && (
-          <div className="space-y-4 rounded-3xl border border-white/10 bg-black/30 px-6 py-16 text-center text-sm text-white/70 backdrop-blur-xl">
-            <p className="font-display text-xl font-black text-white">No matches found</p>
-            <p className="text-xs text-white/50 max-w-sm mx-auto">
-              We couldn&apos;t find equivalent listings for this search term. Try searching for
-              broader terms like &ldquo;oil&rdquo;, &ldquo;rice&rdquo;, &ldquo;dal&rdquo;, or
-              &ldquo;eggs&rdquo;.
+          <div className="space-y-3 rounded-2xl border border-line bg-card px-6 py-14 text-center shadow-soft">
+            <h1 className="font-display text-xl font-bold text-ink">No matches found</h1>
+            <p className="mx-auto max-w-sm text-sm text-muted">
+              We couldn&apos;t find equivalent listings for this search term. Try broader terms like
+              &ldquo;oil&rdquo;, &ldquo;rice&rdquo;, &ldquo;dal&rdquo;, or &ldquo;eggs&rdquo;.
             </p>
             <div className="pt-2">
               <Link
                 href="/categories"
-                className="inline-flex rounded-full bg-white px-6 py-3 text-xs font-black text-black shadow-lg hover:bg-orange-100"
+                className="inline-flex rounded-xl bg-ink px-5 py-2.5 text-xs font-bold text-white hover:bg-brand"
               >
-                Browse All Categories ›
+                Browse All Categories →
               </Link>
             </div>
           </div>
@@ -188,8 +181,8 @@ function ActiveFilters({
   if (!category && !subcategoryKey) return null;
   const sub = category?.subcategories.find((s) => s.key === subcategoryKey);
   return (
-    <div className="flex items-center flex-wrap gap-2 text-xs">
-      <span className="font-semibold text-white/40">Filters:</span>
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      <span className="font-medium text-muted">Filters:</span>
       {category && (
         <FilterChip
           label={category.display}
@@ -197,25 +190,23 @@ function ActiveFilters({
         />
       )}
       {sub && <FilterChip label={sub.display} removeHref={buildHref({ subcategory: null })} />}
-      {(category || subcategoryKey) && (
-        <Link
-          href={q ? `/search?q=${encodeURIComponent(q)}` : "/categories"}
-          className="text-xs text-white/40 underline underline-offset-2 hover:text-white"
-        >
-          Clear filters
-        </Link>
-      )}
+      <Link
+        href={q ? `/search?q=${encodeURIComponent(q)}` : "/categories"}
+        className="text-xs text-muted underline underline-offset-2 hover:text-ink"
+      >
+        Clear filters
+      </Link>
     </div>
   );
 }
 
 function FilterChip({ label, removeHref }: { label: string; removeHref: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-bold text-white">
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-paper px-3 py-1 text-xs font-semibold text-ink">
       <span>{label}</span>
       <Link
         href={removeHref}
-        className="flex h-4 w-4 items-center justify-center rounded-full text-white/60 hover:bg-white/20 hover:text-white"
+        className="flex h-4 w-4 items-center justify-center rounded-full text-muted hover:bg-line hover:text-ink"
         aria-label={`Remove ${label}`}
       >
         ×
@@ -235,13 +226,13 @@ function SubcategoryStrip({
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs">
-      <span className="text-white/40 font-semibold">Subcategory:</span>
+      <span className="font-medium text-muted">Subcategory:</span>
       <Link
         href={buildHref({ subcategory: null })}
-        className={`rounded-full px-3 py-1 transition-colors ${
+        className={`rounded-full px-3 py-1 font-semibold transition-colors ${
           !activeKey
-            ? "bg-white text-black font-black shadow-sm"
-            : "border border-white/15 bg-white/5 text-white/70 hover:bg-white/15 hover:text-white"
+            ? "bg-ink text-white"
+            : "border border-line bg-paper text-muted hover:border-line-strong hover:text-ink"
         }`}
       >
         All
@@ -250,10 +241,10 @@ function SubcategoryStrip({
         <Link
           key={sc.key}
           href={buildHref({ subcategory: sc.key })}
-          className={`rounded-full px-3 py-1 transition-colors ${
+          className={`rounded-full px-3 py-1 font-semibold transition-colors ${
             activeKey === sc.key
-              ? "bg-white text-black font-black shadow-sm"
-              : "border border-white/15 bg-white/5 text-white/70 hover:bg-white/15 hover:text-white"
+              ? "bg-ink text-white"
+              : "border border-line bg-paper text-muted hover:border-line-strong hover:text-ink"
           }`}
         >
           {sc.display}
@@ -265,7 +256,7 @@ function SubcategoryStrip({
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={<p className="text-sm text-white/50">Loading…</p>}>
+    <Suspense fallback={<p className="text-sm text-muted">Loading…</p>}>
       <SearchInner />
     </Suspense>
   );

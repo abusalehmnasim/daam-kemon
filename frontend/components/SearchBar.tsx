@@ -19,10 +19,10 @@ export function SearchBar({
         e.preventDefault();
         if (q.trim()) router.push(`/search?q=${encodeURIComponent(q.trim())}`);
       }}
-      className="relative flex items-center gap-2 rounded-2xl border border-line bg-card p-1.5 shadow-sm transition-all focus-within:border-brand focus-within:ring-4 focus-within:ring-brand/10 hover:border-line-strong hover:shadow"
+      className="relative flex items-center gap-2 rounded-2xl border border-line bg-card p-1.5 shadow-soft transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15 hover:border-line-strong"
       role="search"
     >
-      <div className="pointer-events-none flex items-center pl-3 text-muted">
+      <div className="pointer-events-none flex items-center pl-3 text-muted" aria-hidden="true">
         <svg
           className="h-5 w-5"
           fill="none"
@@ -42,9 +42,9 @@ export function SearchBar({
         value={q}
         onChange={(e) => setQ(e.target.value)}
         type="search"
-        placeholder="Search grocery items (e.g. 5L oil, miniket 5kg, 12 eggs, sugar)..."
+        placeholder="কী খুঁজছেন? (যেমন: 5L oil, miniket 5kg, 12 eggs, atta 2kg)"
         aria-label="Search products"
-        className="h-11 flex-1 bg-transparent px-2 text-base text-ink placeholder:text-faint focus:outline-none"
+        className="h-11 min-w-0 flex-1 bg-transparent px-1 text-sm text-ink placeholder:text-faint focus:outline-none sm:text-base"
         autoFocus={autoFocus}
       />
 
@@ -52,7 +52,7 @@ export function SearchBar({
         <button
           type="button"
           onClick={() => setQ("")}
-          className="flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-line/50 hover:text-ink"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-paper hover:text-ink"
           aria-label="Clear search"
         >
           <svg
@@ -61,6 +61,7 @@ export function SearchBar({
             viewBox="0 0 24 24"
             strokeWidth={2}
             stroke="currentColor"
+            aria-hidden="true"
           >
             <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
           </svg>
@@ -69,9 +70,9 @@ export function SearchBar({
 
       <button
         type="submit"
-        className="inline-flex h-11 items-center justify-center rounded-xl bg-brand px-6 text-sm font-bold text-white shadow-sm transition-all hover:bg-brand-dark active:scale-95"
+        className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl bg-brand px-5 text-sm font-bold text-white transition-colors hover:bg-brand-dark sm:px-6"
       >
-        <span>Search</span>
+        Search
       </button>
     </form>
   );

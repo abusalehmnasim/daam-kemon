@@ -15,21 +15,23 @@ export function MobileBottomNav() {
   return (
     <nav
       aria-label="Mobile Navigation"
-      className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 bg-[#0E0A08]/90 backdrop-blur-2xl sm:hidden"
+      className="safe-bottom fixed bottom-0 left-0 right-0 z-40 border-t border-line bg-card/95 backdrop-blur-md sm:hidden"
     >
-      <div className="grid grid-cols-3 items-center py-2">
+      <div className="grid grid-cols-3 items-center pt-1.5">
         <Link
           href="/"
-          className={`flex flex-col items-center justify-center gap-1 py-1 text-center transition-colors ${
-            isExplore ? "font-bold text-orange-400" : "text-white/60 hover:text-white"
+          aria-current={isExplore ? "page" : undefined}
+          className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 py-1 text-center transition-colors ${
+            isExplore ? "font-semibold text-brand" : "text-muted hover:text-ink"
           }`}
         >
           <svg
             className="h-5 w-5"
             fill="none"
             viewBox="0 0 24 24"
-            strokeWidth={isExplore ? 2.5 : 1.8}
+            strokeWidth={isExplore ? 2.2 : 1.75}
             stroke="currentColor"
+            aria-hidden="true"
           >
             <path
               strokeLinecap="round"
@@ -37,21 +39,23 @@ export function MobileBottomNav() {
               d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"
             />
           </svg>
-          <span className="text-[10px]">Explore</span>
+          <span className="text-[11px]">Explore</span>
         </Link>
 
         <Link
           href="/categories"
-          className={`flex flex-col items-center justify-center gap-1 py-1 text-center transition-colors ${
-            isCategories ? "font-bold text-orange-400" : "text-white/60 hover:text-white"
+          aria-current={isCategories ? "page" : undefined}
+          className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 py-1 text-center transition-colors ${
+            isCategories ? "font-semibold text-brand" : "text-muted hover:text-ink"
           }`}
         >
           <svg
             className="h-5 w-5"
             fill="none"
             viewBox="0 0 24 24"
-            strokeWidth={isCategories ? 2.5 : 1.8}
+            strokeWidth={isCategories ? 2.2 : 1.75}
             stroke="currentColor"
+            aria-hidden="true"
           >
             <path
               strokeLinecap="round"
@@ -59,13 +63,14 @@ export function MobileBottomNav() {
               d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z"
             />
           </svg>
-          <span className="text-[10px]">Categories</span>
+          <span className="text-[11px]">Categories</span>
         </Link>
 
         <Link
           href="/basket"
-          className={`relative flex flex-col items-center justify-center gap-1 py-1 text-center transition-colors ${
-            isBasket ? "font-bold text-orange-400" : "text-white/60 hover:text-white"
+          aria-current={isBasket ? "page" : undefined}
+          className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 py-1 text-center transition-colors ${
+            isBasket ? "font-semibold text-brand" : "text-muted hover:text-ink"
           }`}
         >
           <div className="relative">
@@ -73,8 +78,9 @@ export function MobileBottomNav() {
               className="h-5 w-5"
               fill="none"
               viewBox="0 0 24 24"
-              strokeWidth={isBasket ? 2.5 : 1.8}
+              strokeWidth={isBasket ? 2.2 : 1.75}
               stroke="currentColor"
+              aria-hidden="true"
             >
               <path
                 strokeLinecap="round"
@@ -83,12 +89,12 @@ export function MobileBottomNav() {
               />
             </svg>
             {totalCount > 0 && (
-              <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-save px-1 text-[9px] font-black text-white shadow">
+              <span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-save px-1 text-[10px] font-bold text-white">
                 {totalCount}
               </span>
             )}
           </div>
-          <span className="text-[10px]">Basket</span>
+          <span className="text-[11px]">Basket</span>
         </Link>
       </div>
     </nav>

@@ -118,7 +118,7 @@ class OthobaScraper(StoreScraper):
                     price=price,
                     original_price=item.get("original_price"),
                     url=item["url"],
-                    image_url=None,
+                    image_url=item.get("image_url"),
                     in_stock=item.get("in_stock", True),
                 )
             await page.mouse.wheel(0, 8000)
@@ -167,6 +167,19 @@ class OthobaScraper(StoreScraper):
 
                     const url = href.startsWith('http') ? href : base + (href.startsWith('/') ? href : '/' + href);
 
+                    const wrap = card.closest('.product-wrap, .product, .product-item, .item-box') || card.parentElement;
+                    const imgEl = (wrap && wrap.querySelector('img')) || card.querySelector('img');
+                    let rawImg = imgEl
+                        ? (imgEl.getAttribute('data-src') || imgEl.getAttribute('data-original') || imgEl.getAttribute('data-lazy-src') || imgEl.getAttribute('src') || '').trim()
+                        : '';
+                    let image_url = null;
+                    if (rawImg && !rawImg.startsWith('data:') && !/placeholder|default_img|no[-_]?image|loader/i.test(rawImg)) {
+                        if (rawImg.startsWith('//')) image_url = 'https:' + rawImg;
+                        else if (rawImg.startsWith('http://')) image_url = 'https://' + rawImg.slice(7);
+                        else if (rawImg.startsWith('https://')) image_url = rawImg;
+                        else if (rawImg.startsWith('/')) image_url = base + rawImg;
+                    }
+
                     // Othoba marks stock-out with a .sold-out-tag / .soldOutTag
                     // badge (confirmed in its markup). Listing cards have no
                     // add-to-cart button, and a 479-card probe across 9 categories
@@ -177,7 +190,7 @@ class OthobaScraper(StoreScraper):
                     const soldEl = card.querySelector('.sold-out-tag, .soldOutTag, .out-of-stock');
                     const in_stock = !(soldEl && soldEl.offsetParent !== null);
 
-                    out.push({ sku, name, url, price, original_price: original, in_stock });
+                    out.push({ sku, name, url, price, original_price: original, image_url, in_stock });
                 }
                 return { total: cards.length, items: out };
             }""",

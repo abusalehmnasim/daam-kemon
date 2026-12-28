@@ -10,6 +10,7 @@ export interface BasketEntry {
   query?: string;
   label: string; // what we render in the basket list
   quantity: number;
+  imageUrl?: string;
 }
 
 export function load(): BasketEntry[] {
@@ -32,6 +33,7 @@ export function load(): BasketEntry[] {
         query: typeof e.query === "string" ? e.query : undefined,
         label: typeof e.label === "string" ? e.label : ((e.query as string) ?? "item"),
         quantity: typeof e.quantity === "number" && e.quantity > 0 ? e.quantity : 1,
+        imageUrl: typeof e.imageUrl === "string" ? e.imageUrl : undefined,
       }));
   } catch {
     return [];
