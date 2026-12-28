@@ -90,7 +90,7 @@ export default function CategoriesPage() {
             </span>
           </div>
           <p className="mt-1 text-sm text-white/60">
-            All grocery buckets, cross-matched across 6 supermarkets.
+            All grocery buckets, cross-matched across 5 supermarkets.
           </p>
         </div>
 

@@ -51,7 +51,7 @@ export function FloatingSearch() {
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search any grocery item across all 6 stores (e.g. 5L oil, miniket, 12 eggs)..."
+          placeholder="Search any grocery item across all 5 stores (e.g. 5L oil, miniket, 12 eggs)..."
           className="h-11 flex-1 bg-transparent px-2 text-sm text-white placeholder:text-white/40 focus:outline-none sm:text-base"
         />
 

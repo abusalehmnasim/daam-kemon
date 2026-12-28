@@ -10,7 +10,7 @@ from sqlalchemy.orm import load_only, raiseload
 
 from ..core.matcher import _sizes_equivalent
 from ..database import get_session
-from ..models import PriceHistory, Product, StoreProduct
+from ..models import PriceHistory, Product, Store, StoreProduct
 from ..schemas.product import ProductGroupOut, ProductOut
 from ..services.search_service import (
     _build_group,
@@ -77,6 +77,7 @@ async def product_price_history(
     stmt = (
         select(day, func.min(PriceHistory.price).label("price"))
         .join(StoreProduct, PriceHistory.store_product_id == StoreProduct.id)
+        .join(Store, (Store.name == StoreProduct.store_name) & Store.active.is_(True))
         .where(StoreProduct.product_id == product_id)
         .where(PriceHistory.observed_at >= cutoff)
         .group_by(day)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.database import session_scope
@@ -19,13 +20,6 @@ logger = logging.getLogger(__name__)
 
 
 STORES = [
-    {
-        "name": "chaldal",
-        "display_name": "Chaldal",
-        "base_url": "https://chaldal.com",
-        "delivery_config": {"tiers": [{"min": 0, "fee": 89}, {"min": 1500, "fee": 0}]},
-        "affiliate_config": {},
-    },
     {
         "name": "shwapno",
         "display_name": "Shwapno",
@@ -78,6 +72,14 @@ async def seed() -> None:
                       "delivery_config": s["delivery_config"], "active": True},
             )
             await session.execute(stmt)
+
+        # Deactivate retired stores (preserves historical listings & price history).
+        active_names = [s["name"] for s in STORES]
+        await session.execute(
+            update(Store)
+            .where(Store.name.notin_(active_names))
+            .values(active=False)
+        )
 
         logger.info("Initialized stores in the database")
 

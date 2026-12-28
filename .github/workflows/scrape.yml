@@ -13,7 +13,6 @@ on:
         type: choice
         options:
           - all
-          - chaldal
           - shwapno
           - othoba
           - unimart
@@ -54,6 +53,11 @@ jobs:
         # The base scraper launches a browser even for API-based stores.
         run: python -m playwright install --with-deps chromium
 
+      - name: Sync active stores
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python -m seed.seed_data
+
       - name: Run scraper
         id: run_scraper
         env:
@@ -64,6 +68,7 @@ jobs:
         run: python -m scrapers.runner --store "$STORE_TARGET"
 
       - name: Clean up stale listings
+        if: ${{ !cancelled() && steps.run_scraper.outcome != 'skipped' }}
         # Drop StoreProducts not seen in STALE_DAYS (default 7) so delisted
         # products fall out of search. Safe: daily runs keep everything fresh.
         env:

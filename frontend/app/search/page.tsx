@@ -110,7 +110,7 @@ function SearchInner() {
         <div className="space-y-4">
           <div className="flex items-center gap-2 text-xs font-bold text-white/60">
             <span className="h-2 w-2 rounded-full bg-orange-400 animate-ping" />
-            <span>Comparing across 6 supermarkets live…</span>
+            <span>Comparing across 5 supermarkets live…</span>
           </div>
           <div className="grid gap-4">
             {Array.from({ length: 3 }).map((_, i) => (
