@@ -149,3 +149,26 @@ async def test_agora_failed_fetch_does_not_poison_cache():
     assert len(second) == 1
     assert second[0]["prod_id"] == "1"
     assert scraper._page_cache["commodities"] == second
+
+
+def test_agora_drops_placeholder_image_url():
+    scraper = AgoraScraper()
+    placeholder_item = {
+        "prod_id": "200",
+        "title": "COUNTRY NATURAL",
+        "subtexts": ["COUNTRY NATURAL EGG 12PCS PKT"],
+        "price": "205",
+        "url": "https://agorasuperstores.com/product-details/egg?prod_id=200",
+        "image": "https://agorasuperstores.com/admin_assets/img/products/default_img.png",
+    }
+    listing = scraper._parse_card(placeholder_item, "eggs")
+    assert listing is not None
+    assert listing.image_url is None
+
+    valid_item = {
+        **placeholder_item,
+        "image": "https://agorastorageacount.blob.core.windows.net/img/product/12770.png",
+    }
+    valid_listing = scraper._parse_card(valid_item, "eggs")
+    assert valid_listing is not None
+    assert valid_listing.image_url == valid_item["image"]

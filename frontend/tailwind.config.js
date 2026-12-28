@@ -10,35 +10,33 @@ module.exports = {
         display: ["var(--font-display)", "var(--font-sans)", "sans-serif"],
       },
       colors: {
-        paper: "#F5F4F0", // warm near-white page background
-        card: "#FFFFFF",
-        ink: "#1A1B1D", // primary text — high contrast
-        muted: "#565961", // secondary text — readable, not dim
-        faint: "#8B8E94", // hints / tertiary
-        line: "#E6E4DD", // hairline borders
-        "line-strong": "#D4D2CA", // hover borders
-        // BRAND — warm "guava" coral. Logo, CTAs, focus, brand accents ONLY.
-        // Never used for error states (red convention) or for savings (that's green).
+        paper: "#F6F5F0", // warm near-white daylight background
+        card: "#FFFFFF", // crisp white photo & comparison surface
+        ink: "#15181B", // primary text — high contrast
+        muted: "#525860", // secondary text — readable
+        faint: "#7A818A", // tertiary metadata
+        line: "#E5E3DC", // hairline borders
+        "line-strong": "#CFCBC0", // hover/strong borders
+        // BRAND — warm terracotta. Logo, CTAs, focus, brand accents ONLY.
         brand: {
-          DEFAULT: "#CF4E2B", // AA-safe: ~4.7:1 on paper, ~4.8:1 white-on-it
-          bright: "#E8623D", // livelier accent / focus glow (decorative)
-          dark: "#A63C20", // hover / pressed
-          weak: "#FEF3EE", // tint background
+          DEFAULT: "#C84B28",
+          bright: "#DE5A34",
+          dark: "#A33B1E",
+          weak: "#FDF1EC",
         },
-        // SAVINGS — emerald green. The ONE cheapest/you-save signal, nothing else.
-        // Emerald (not flag-green) so it reads as functional money-green.
+        // SAVINGS — emerald green. Reserved for lowest price / savings signals.
         save: {
-          DEFAULT: "#0E7C59", // AA-safe text + badge background with white
+          DEFAULT: "#0E7C59",
           bright: "#12936A",
           dark: "#0A5E44",
           weak: "#E7F5EE",
         },
-        // ERROR — desaturated crimson, kept distinct from coral. Errors only.
+        // ERROR — crimson, distinct from terracotta brand.
         error: {
           DEFAULT: "#C0362C",
           weak: "#FDECEA",
         },
-        // WARNING — amber, for stale-price / "updated N days ago".
+        // WARNING — amber, for stale/caution states.
         warn: {
           DEFAULT: "#B77410",
           weak: "#FBF1DF",

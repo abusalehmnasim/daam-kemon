@@ -14,16 +14,16 @@ const STORES = [
     displayName: "Unimart",
     fee: "৳80",
     freeThreshold: "None",
-    speed: "Premium Slot",
-    note: "High-end imported selections & Gulshan/Dhanmondi retail.",
+    speed: "Scheduled Slot",
+    note: "Wide imported & everyday selection across Dhaka.",
   },
   {
     name: "agora",
     displayName: "Agora",
     fee: "৳70 (est.)",
     freeThreshold: "None",
-    speed: "Scheduled Delivery",
-    note: "Pioneer supermarket chain with trusted daily groceries.",
+    speed: "Scheduled Slot",
+    note: "Established supermarket chain with daily groceries.",
   },
   {
     name: "daraz",
@@ -31,7 +31,7 @@ const STORES = [
     fee: "৳60 (est.)",
     freeThreshold: "Offers vary",
     speed: "Next Day",
-    note: "Alibaba-backed logistics network covering 64 districts.",
+    note: "Nationwide marketplace logistics covering 64 districts.",
   },
   {
     name: "othoba",
@@ -39,49 +39,43 @@ const STORES = [
     fee: "৳80",
     freeThreshold: "None",
     speed: "Standard Slot",
-    note: "Pran-RFL official e-commerce with direct brand stock.",
+    note: "PRAN-RFL official e-commerce with direct brand stock.",
   },
 ];
 
 export function StoreMatrix() {
   return (
-    <section className="rounded-3xl border border-white/10 bg-gradient-to-b from-white/10 to-white/5 p-6 backdrop-blur-2xl shadow-xl sm:p-8">
-      <div className="flex flex-col justify-between gap-3 border-b border-white/10 pb-5 sm:flex-row sm:items-center">
+    <section className="rounded-2xl border border-line bg-card p-5 shadow-soft sm:p-7">
+      <div className="flex flex-col justify-between gap-2 border-b border-line pb-4 sm:flex-row sm:items-end">
         <div>
-          <h2 className="text-xl font-extrabold tracking-tight text-white sm:text-2xl">
-            Tracked Supermarkets & Delivery Tiers
+          <h2 className="font-display text-lg font-bold tracking-tight text-ink sm:text-xl">
+            Tracked Supermarkets &amp; Delivery Fees
           </h2>
-          <p className="mt-1 text-xs text-white/60">
-            Real automated daily scrapes directly factored into our Multi-Store Basket Optimizer.
+          <p className="mt-0.5 text-xs text-muted sm:text-sm">
+            Delivery tiers factored directly into the Basket Optimizer.
           </p>
         </div>
-        <div className="flex items-center gap-2 rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-emerald-400">
-          <span className="h-2 w-2 rounded-full bg-save animate-pulse" />
-          <span className="font-bold">Daily sync: 01:00 UTC</span>
-        </div>
+        <span className="text-xs font-medium text-muted">Daily sync at 01:00 UTC</span>
       </div>
 
-      <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {STORES.map((st) => (
           <div
             key={st.name}
-            className="flex flex-col justify-between rounded-2xl border border-white/10 bg-black/30 p-4 transition-all hover:border-white/25"
+            className="flex flex-col justify-between rounded-xl border border-line bg-paper/50 p-4"
           >
             <div>
-              <div className="flex items-center justify-between">
-                <StoreBadge storeName={st.name} displayName={st.displayName} size="md" />
-                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white/70">
-                  {st.speed}
-                </span>
+              <StoreBadge storeName={st.name} displayName={st.displayName} size="sm" />
+              <div className="mt-3 flex items-baseline justify-between border-b border-line pb-2 text-xs">
+                <span className="text-muted">Delivery</span>
+                <span className="tnum font-bold text-ink">{st.fee}</span>
               </div>
-
-              <div className="mt-3 flex items-baseline justify-between border-b border-white/10 pb-2">
-                <span className="text-xs text-white/50">Delivery fee:</span>
-                <span className="tnum font-extrabold text-white text-sm">{st.fee}</span>
+              <div className="mt-2 flex items-baseline justify-between text-xs">
+                <span className="text-muted">Free from</span>
+                <span className="tnum font-semibold text-ink">{st.freeThreshold}</span>
               </div>
             </div>
-
-            <p className="mt-3 text-[11px] leading-relaxed text-white/60">{st.note}</p>
+            <p className="mt-3 text-[11px] leading-relaxed text-muted">{st.speed}</p>
           </div>
         ))}
       </div>

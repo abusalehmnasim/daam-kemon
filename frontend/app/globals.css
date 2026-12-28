@@ -3,20 +3,64 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
+  --target-size: 24px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
 }
 
 html {
   -webkit-text-size-adjust: 100%;
+  scroll-padding-top: 5rem;
+  scroll-padding-bottom: calc(4.5rem + env(safe-area-inset-bottom, 0px));
 }
 
 body {
-  background: #0d0a08;
-  color: #ffffff;
+  background: #f6f5f0;
+  color: #15181b;
   font-family: var(--font-sans), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  line-height: 1.6;
+  line-height: 1.55;
+  overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+:where(a, code) {
+  overflow-wrap: anywhere;
+}
+
+img,
+video {
+  max-inline-size: 100%;
+}
+
+@media (pointer: coarse) {
+  :where(button, [role="button"], nav a) {
+    min-block-size: var(--target-size);
+  }
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+.product-card-container {
+  container-type: inline-size;
 }
 
 /* Prices and aligned figures use tabular numerals */
@@ -26,11 +70,11 @@ body {
 
 /* One considered focus style everywhere */
 :focus-visible {
-  outline: 2px solid #ea580c;
+  outline: 2px solid #c84b28;
   outline-offset: 2px;
 }
 
 ::selection {
-  background: #ea580c;
+  background: #c84b28;
   color: #ffffff;
 }
