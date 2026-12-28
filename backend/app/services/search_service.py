@@ -37,7 +37,7 @@ async def _store_display_map(session: AsyncSession) -> dict[str, str]:
     now = time.monotonic()
     if _store_display_cache is not None and (now - _store_display_cached_at) < _STORE_DISPLAY_TTL_S:
         return _store_display_cache
-    res = await session.execute(select(Store.name, Store.display_name))
+    res = await session.execute(select(Store.name, Store.display_name).where(Store.active.is_(True)))
     _store_display_cache = {n: d for n, d in res.all()}
     _store_display_cached_at = now
     return _store_display_cache
@@ -80,7 +80,11 @@ def product_unique_code(product: Product) -> str | None:
 
 
 async def _build_group(session: AsyncSession, product: Product, store_display: dict[str, str]) -> ProductGroupOut:
-    offerings = [_build_offering(sp, store_display.get(sp.store_name, sp.store_name)) for sp in product.store_listings]
+    offerings = [
+        _build_offering(sp, store_display[sp.store_name])
+        for sp in product.store_listings
+        if sp.store_name in store_display
+    ]
     in_stock = [o for o in offerings if o.in_stock]
     cheapest = min(in_stock, key=lambda o: o.price) if in_stock else None
     return ProductGroupOut(

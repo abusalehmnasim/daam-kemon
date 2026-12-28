@@ -8,14 +8,6 @@ export interface StoreStyle {
 }
 
 const STORE_STYLES: Record<string, StoreStyle> = {
-  chaldal: {
-    name: "chaldal",
-    displayName: "Chaldal",
-    bg: "bg-[#FFF6EB]",
-    text: "text-[#B85700]",
-    border: "border-[#FFD9B3]",
-    dot: "bg-[#FF7F00]",
-  },
   shwapno: {
     name: "shwapno",
     displayName: "Shwapno",

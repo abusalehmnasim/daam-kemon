@@ -316,14 +316,14 @@ async def test_main_async_returns_nonzero_when_store_fails_or_db_down(monkeypatc
         return None
 
     async def _failed_run_store(cls, categories):
-        return StoreRunResult("chaldal", "failed", 0, 0, "0 listings")
+        return StoreRunResult("shwapno", "failed", 0, 0, "0 listings")
 
     monkeypatch.setattr(runner_mod, "send_alert_webhook", _fake_alert)
     monkeypatch.setattr(runner_mod, "dispose", _fake_dispose)
     monkeypatch.setattr(runner_mod, "_preflight_db_check", _preflight_ok)
     monkeypatch.setattr(runner_mod, "run_store", _failed_run_store)
 
-    rc = await main_async(argparse.Namespace(store="chaldal", categories=None))
+    rc = await main_async(argparse.Namespace(store="shwapno", categories=None))
     assert rc == 1
     assert len(alerts) == 1
 
@@ -331,7 +331,14 @@ async def test_main_async_returns_nonzero_when_store_fails_or_db_down(monkeypatc
         return "PROJECT IS PAUSED"
 
     monkeypatch.setattr(runner_mod, "_preflight_db_check", _preflight_down)
-    rc_db = await main_async(argparse.Namespace(store="chaldal", categories=None))
+    rc_db = await main_async(argparse.Namespace(store="shwapno", categories=None))
     assert rc_db == 2
     assert len(alerts) == 2
+
+
+def test_scrapers_registry_excludes_chaldal():
+    from scrapers import SCRAPERS
+
+    assert "chaldal" not in SCRAPERS
+    assert set(SCRAPERS.keys()) == {"shwapno", "othoba", "unimart", "daraz", "agora"}
 

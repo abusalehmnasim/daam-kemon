@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.categories import categories_grouped
 from ..database import get_session
-from ..models import Product, StoreProduct
+from ..models import Product, Store, StoreProduct
 
 router = APIRouter(prefix="/categories", tags=["categories"])
 
@@ -51,6 +51,7 @@ async def list_categories(session: AsyncSession = Depends(get_session)) -> list[
     listing_counts_q = (
         select(Product.category, func.count(StoreProduct.id))
         .join(StoreProduct, StoreProduct.product_id == Product.id)
+        .join(Store, (Store.name == StoreProduct.store_name) & Store.active.is_(True))
         .group_by(Product.category)
     )
     listing_counts = dict((await session.execute(listing_counts_q)).all())

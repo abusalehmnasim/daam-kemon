@@ -1,7 +1,7 @@
 # Daam Kemon
 
-> A grocery price intelligence engine for Bangladesh. Scrapes six stores —
-> Agora, Chaldal, Daraz, Othoba, Shwapno and Unimart (as of 2026-07) — daily,
+> A grocery price intelligence engine for Bangladesh. Scrapes five stores —
+> Agora, Daraz, Othoba, Shwapno and Unimart (Chaldal retired in 2026-12) — daily,
 > normalizes messy Bangla+English listings into a canonical catalog using a
 > tiered confidence-scoring matcher, then aggregates by **(product type + size)**
 > so a shopper sees `5L Soybean Oil` as one row across every brand and every
@@ -27,10 +27,10 @@
 │                                                                       │
 │  Fresh                                                                │
 │    Shwapno · Fresh Soybean Oil 5 Litre   ৳ 890  [+ Basket] [Visit]   │
-│    Chaldal · Fresh Soyabean Oil (5L)     ৳ 905                       │
+│    Unimart · Fresh Soyabean Oil (5L)     ৳ 905                       │
 │  Teer                                                                 │
 │    Shwapno · Teer Soybean Oil 5L         ৳ 900                       │
-│    Chaldal · Teer Soyabean Oil 5 Litre   ৳ 910                       │
+│    Agora   · Teer Soyabean Oil 5 Litre   ৳ 910                       │
 │  Rupchanda                                                            │
 │    Shwapno · Rupchanda Soybean Oil 5L    ৳ 905                       │
 │    …                                                                  │
@@ -67,7 +67,7 @@ solves the actual problem:
   `pg_trgm`, APScheduler
 - **Scrapers**: one module per store — Playwright + Chromium for DOM-rendered
   stores (Shwapno, Othoba), httpx against JSON/search APIs for the rest
-  (Chaldal, Unimart, Daraz, Agora); selectors and endpoints isolated as
+  (Unimart, Daraz, Agora); selectors and endpoints isolated as
   top-of-file constants
 - **Frontend**: Next.js 14 (App Router) + Tailwind CSS, mobile-first
 - **Infra**: Docker Compose (single image for api + scheduler) for local dev;
@@ -90,8 +90,8 @@ solves the actual problem:
                    ┌──────────────────────┐              │
                    │  daily scrape (CI)   │──────────────┘
                    │  ├ agora    ├ othoba │
-                   │  ├ chaldal  ├ shwapno│   normalize → match
-                   │  ├ daraz    └ unimart│   → upsert + history
+                   │  ├ daraz    ├ shwapno│   normalize → match
+                   │  └ unimart           │   → upsert + history
                    └──────────────────────┘
 ```
 
@@ -109,7 +109,7 @@ The interesting code:
 | `backend/app/core/matcher.py` | 5-tier confidence-scoring match (exact / brand / category / loose / fuzzy) |
 | `backend/app/core/basket_optimizer.py` | Brute-force optimal split over `2^N − 1` store subsets, with tiered delivery fees |
 | `backend/app/services/search_service.py` | Search + per-(subcategory, size) bucket aggregation |
-| `backend/scrapers/{agora,chaldal,daraz,othoba,shwapno,unimart}.py` | Per-store scrapers, selectors/endpoints as constants |
+| `backend/scrapers/{agora,daraz,othoba,shwapno,unimart}.py` | Per-store scrapers, selectors/endpoints as constants |
 | `backend/scrapers/scheduler.py` | APScheduler container for local/self-host — every 6h scrape, daily stale-listing cleanup (disabled in the hosted deploy; production scrapes daily via GitHub Actions) |
 
 ---
@@ -138,7 +138,7 @@ A few choices that aren't obvious from the code:
   `scrapers/_probe.py` — a small Playwright reconnaissance script — so the
   next selector change takes 5 minutes, not an afternoon.
 
-- **Brute-force split, not ILP.** With 6 stores there are only `2^6 − 1 = 63`
+- **Brute-force split, not ILP.** With 5 stores there are only `2^5 − 1 = 31`
   non-empty subsets to evaluate per basket; the brute force is exact, fast,
   and obvious. If we ever scale to 10+ stores it becomes an integer program.
 
@@ -174,8 +174,8 @@ daamkemon/
 │   │       └── basket_optimizer.py single-store + optimal-split
 │   ├── scrapers/
 │   │   ├── base.py             Playwright lifecycle, retry, rate limit
-│   │   ├── agora.py  chaldal.py  daraz.py
-│   │   ├── othoba.py  shwapno.py  unimart.py
+│   │   ├── agora.py  daraz.py  othoba.py
+│   │   ├── shwapno.py  unimart.py
 │   │   ├── runner.py           scrape → normalize → match → upsert + history
 │   │   ├── scheduler.py        APScheduler: every 6h + daily cleanup
 │   │   └── _probe.py           selector reconnaissance tool
@@ -235,7 +235,7 @@ API: <http://localhost:8000/docs> · Web: <http://localhost:3000>
 ```bash
 docker compose run --rm api python -m scrapers.runner --store all
 # or just one category on one store:
-docker compose run --rm api python -m scrapers.runner --store chaldal --categories cooking_oil rice
+docker compose run --rm api python -m scrapers.runner --store shwapno --categories cooking_oil rice
 ```
 
 ### Tests
@@ -287,7 +287,7 @@ bugs we hit live), and basket optimizer. No DB required.
 - **Best single store**: cheapest store that fulfills the whole basket (or
   the closest partial fulfillment if no store has everything).
 - **Optimal split**: brute force over all `2^N − 1` non-empty subsets of
-  stores. With N = 6 this is 63 combinations — exact and fast.
+  stores. With N = 5 this is 31 combinations — exact and fast.
 - A split is **only surfaced when savings ≥ 30 BDT** — pocket-change savings
   aren't worth dealing with two deliveries.
 

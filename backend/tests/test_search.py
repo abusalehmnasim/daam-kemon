@@ -240,3 +240,48 @@ async def test_aggregated_search_normalizes_query_once(monkeypatch):
     ])
     await aggregated_search(session, "5L oil")
     assert calls == 1
+
+
+async def test_search_filters_out_inactive_stores():
+    reset_store_display_cache()
+    inactive_listing = _fake_offering(101, 50.0)  # cheapest, but inactive store
+    active_listing = SimpleNamespace(
+        id=102,
+        store_name="shwapno",
+        store_product_name="Some Oil 1L",
+        price=120.0,
+        original_price=None,
+        in_stock=True,
+        store_product_url="https://shwapno.com/p/1",
+        image_url=None,
+        delivery_fee=None,
+        match_confidence=None,
+        match_method=None,
+        raw=None,
+        is_sponsored=False,
+    )
+    product = SimpleNamespace(
+        id=10,
+        name="Mixed Store Oil 1L",
+        brand="test_brand",
+        category="cooking_oil",
+        subcategory="soybean",
+        size_value=1.0,
+        size_unit="L",
+        is_loose=False,
+        store_listings=[inactive_listing, active_listing],
+    )
+    session = _RecordingSession([
+        _Result([("shwapno", "Shwapno")]),  # only active store returned
+        _Result([product]),
+    ])
+
+    groups, _cat, _size = await search(session, "randomxyz")
+
+    assert len(groups) == 1
+    assert [o.store_name for o in groups[0].offerings] == ["shwapno"]
+    assert groups[0].cheapest_price == 120.0
+    assert groups[0].cheapest_store == "Shwapno"
+    # Verify _store_display_map query filters active stores only.
+    store_where_sql = str(session.statements[0].whereclause.compile(dialect=postgresql.dialect()))
+    assert "active" in store_where_sql.lower()

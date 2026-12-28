@@ -10,7 +10,7 @@ Wires a per-store scraper into the database pipeline:
        -> append PriceHistory row if price changed
 
 Usage:
-    python -m scrapers.runner --store chaldal
+    python -m scrapers.runner --store shwapno
     python -m scrapers.runner --store all --categories cooking_oil rice
 
 Exits non-zero if any store run fails entirely; partial failures are logged
@@ -438,7 +438,7 @@ async def run_store(scraper_cls, categories: list[str] | None) -> StoreRunResult
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Run Daam Kemon scrapers")
-    p.add_argument("--store", default="all", help="Store key (chaldal/shwapno/pandamart) or 'all'")
+    p.add_argument("--store", default="all", help="Store key (shwapno/othoba/unimart/daraz/agora) or 'all'")
     p.add_argument("--categories", nargs="*", default=None,
                    help="Optional category filter; defaults to all categories the store supports")
     return p.parse_args(argv)

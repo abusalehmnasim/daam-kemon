@@ -2,14 +2,6 @@ import { StoreBadge } from "@/components/StoreBadge";
 
 const STORES = [
   {
-    name: "chaldal",
-    displayName: "Chaldal",
-    fee: "৳89",
-    freeThreshold: "৳1,500+",
-    speed: "1-2 Hour Express",
-    note: "Instant warehouse dispatch across Dhaka, Ctg & Jashore.",
-  },
-  {
     name: "shwapno",
     displayName: "Shwapno",
     fee: "৳70",

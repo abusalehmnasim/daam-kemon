@@ -26,7 +26,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: "Daam Kemon — Grocery Price Intelligence for Bangladesh",
   description:
-    "Compare grocery prices across Chaldal, Shwapno, Unimart, Agora, Daraz and Othoba — live daily price comparison.",
+    "Compare grocery prices across Shwapno, Unimart, Agora, Daraz and Othoba — live daily price comparison.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -50,7 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </div>
                 <div className="mt-1 hidden items-center gap-1.5 text-[11px] text-white/50 sm:flex">
                   <span className="inline-block h-1.5 w-1.5 rounded-full bg-save animate-pulse" />
-                  <span>৬টি স্টোরের লাইভ বাজার দর</span>
+                  <span>৫টি স্টোরের লাইভ বাজার দর</span>
                 </div>
               </div>
             </Link>
@@ -59,7 +59,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/60 md:flex">
                 <span className="h-2 w-2 rounded-full bg-save" />
                 <span className="font-semibold text-white/80">
-                  Chaldal · Shwapno · Unimart · Agora · Daraz · Othoba
+                  Shwapno · Unimart · Agora · Daraz · Othoba
                 </span>
               </div>
               <SiteNav />
@@ -92,9 +92,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </div>
 
               <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-white/60">
-                <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
-                  Chaldal
-                </span>
                 <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1">
                   Shwapno
                 </span>

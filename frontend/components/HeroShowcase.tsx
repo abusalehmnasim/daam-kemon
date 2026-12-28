@@ -35,7 +35,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
     category: "COOKING OIL",
     headline: "Bazaar intelligence.\nWithout trying.",
     subheadline: "বাজারের আসল দর · কোনো লুকোচুরি ছাড়া",
-    desc: "It's not just about shopping. It's about knowing the exact price of every litre and kilo across 6 supermarkets before stepping outside. One canonical catalog. Sorted cheapest first.",
+    desc: "It's not just about shopping. It's about knowing the exact price of every litre and kilo across 5 supermarkets before stepping outside. One canonical catalog. Sorted cheapest first.",
     tagline: "Confidence, wrapped in savings.",
     query: "5L soybean oil",
     image: "/products/oil_5l.jpg",
@@ -45,7 +45,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
         lowestPrice: 190,
         lowestStore: "shwapno",
         highestPrice: 205,
-        highestStore: "chaldal",
+        highestStore: "agora",
         savings: 15,
       },
       {
@@ -61,7 +61,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
         lowestPrice: 890,
         lowestStore: "shwapno",
         highestPrice: 960,
-        highestStore: "chaldal",
+        highestStore: "unimart",
         savings: 70,
       },
     ],
@@ -81,7 +81,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
       {
         label: "1kg",
         lowestPrice: 75,
-        lowestStore: "chaldal",
+        lowestStore: "shwapno",
         highestPrice: 85,
         highestStore: "unimart",
         savings: 10,
@@ -89,7 +89,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
       {
         label: "5kg",
         lowestPrice: 365,
-        lowestStore: "chaldal",
+        lowestStore: "shwapno",
         highestPrice: 415,
         highestStore: "unimart",
         savings: 50,
@@ -111,7 +111,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
     category: "DAIRY & EGGS",
     headline: "Fresh mornings.\nFair daily rates.",
     subheadline: "প্রতি ডিমে সঠিক হিসাব · কোনো বাড়তি দর নয়",
-    desc: "Daily fresh eggs compared across 6 supermarkets. Transparent per-egg rate calculation so you never overpay for your morning breakfast.",
+    desc: "Daily fresh eggs compared across 5 supermarkets. Transparent per-egg rate calculation so you never overpay for your morning breakfast.",
     tagline: "Freshness, delivered every sunrise.",
     query: "12 eggs",
     image: "/products/eggs_12.jpg",
@@ -135,7 +135,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
       {
         label: "30 pcs",
         lowestPrice: 365,
-        lowestStore: "chaldal",
+        lowestStore: "shwapno",
         highestPrice: 410,
         highestStore: "unimart",
         savings: 45,
@@ -167,7 +167,7 @@ const SHOWCASE_PRODUCTS: ProductShowcase[] = [
         lowestPrice: 445,
         lowestStore: "unimart",
         highestPrice: 485,
-        highestStore: "chaldal",
+        highestStore: "agora",
         savings: 40,
       },
       {
@@ -362,7 +362,7 @@ export function HeroShowcase() {
             {/* Micro Ticker */}
             <div className="flex items-center gap-2 pt-4 text-[11px] font-medium text-white/50 border-t border-white/10">
               <span className="h-2 w-2 rounded-full bg-save animate-pulse" />
-              <span>Shwapno · Chaldal · Unimart · Agora · Daraz · Othoba</span>
+              <span>Shwapno · Unimart · Agora · Daraz · Othoba</span>
             </div>
           </div>
 
